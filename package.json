@@ -74,6 +74,7 @@
     "@aiwayds/dsh-llm-stats": "^0.9.0",
     "@aiwayds/dsh-mcp-adapter": "^0.8.1",
     "@aiwayds/dsh-model-sync": "^0.9.0",
+    "@aiwayds/dsh-orchestrator": "^0.1.0",
     "@aiwayds/dsh-profile-switch": "^0.4.1",
     "@aiwayds/dsh-subagent-registry": "^0.20.1",
     "@aiwayds/dsh-web-search-anysearch": "^0.9.0",
@@ -121,6 +122,11 @@
       {
         "name": "@aiwayds/dsh-topics-memory",
         "description": "提供会话记忆，跨会话保留长期上下文。",
+        "required": false
+      },
+      {
+        "name": "@aiwayds/dsh-orchestrator",
+        "description": "提供 Planner → Executor → Review 多模型协同编排能力。",
         "required": false
       }
     ]
