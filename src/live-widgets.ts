@@ -126,6 +126,7 @@ function compactRanges(numbers: readonly number[]): string {
  */
 export class TodosPanel implements Component {
   private todos: readonly { content: string; status: string }[] = []
+  private suppressed = false
   private readonly getTheme: () => TuiTheme
 
   constructor(getTheme: () => TuiTheme) {
@@ -139,8 +140,13 @@ export class TodosPanel implements Component {
     this.todos = todos
   }
 
+  /** Suppress rendering while Orchestrator phase cards & dock own the todo view. */
+  setSuppressed(suppressed: boolean): void {
+    this.suppressed = suppressed
+  }
+
   render(width: number): string[] {
-    if (this.todos.length === 0 || this.todos.every(todo => todo.status === 'completed')) return []
+    if (this.suppressed || this.todos.length === 0 || this.todos.every(todo => todo.status === 'completed')) return []
     const theme = this.getTheme()
     const p = theme.palette
     const boxWidth = panelBoxWidth(width)
@@ -319,6 +325,12 @@ export class LiveWidgets {
     this.requestRender()
   }
 
+  /** Hide the native TodosPanel while Orchestrator is active so phase cards + dock own task progress. */
+  setOrchestratorActive(active: boolean): void {
+    this.todosPanel.setSuppressed(active)
+    this.requestRender()
+  }
+
   /**
    * One parent-session session event, driving the think/tool phase machine:
    * an assembled assistant message, a tool call, a user message or a turn end
@@ -443,6 +455,7 @@ export class LiveWidgets {
     this.liveAgents = []
     this.spinnerFrame = 0
     this.todosPanel.setTodos([])
+    this.todosPanel.setSuppressed(false)
     this.thinkPanel.hide()
     this.toolPanel.hide()
     if (this.agentsText !== undefined) {

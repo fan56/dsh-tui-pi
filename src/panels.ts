@@ -556,6 +556,8 @@ export interface FieldPanelOptions {
   /** Read-only content block between the title and the field rows. */
   content?: readonly string[]
   fields: readonly FieldRow[]
+  /** Initial highlighted field row index (clamped). */
+  preselect?: number
   onEdit(index: number): void
   onCancel(): void
   footer?: string
@@ -580,7 +582,13 @@ export class FieldPanel implements Component {
     this.theme = theme
     this.options = options
     this.controller = new ListController(() => options.fields.length)
+    if (options.preselect !== undefined) this.controller.setIndex(options.preselect)
     this.keyWidth = Math.max(...options.fields.map(field => visibleWidth(field.key)), 1)
+  }
+
+  /** Currently focused field row index. */
+  selectedIndex(): number {
+    return this.controller.index
   }
 
   invalidate(): void {}

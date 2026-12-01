@@ -260,6 +260,11 @@ export function pickPermission(
  * then typically pass a no-op `restoreFocus` and re-show their own panel
  * once the promise resolves.
  */
+export interface PickModelOptions {
+  /** Provider ids to omit from the listing (e.g. virtual routes when configuring roles). */
+  readonly excludeProviders?: readonly string[]
+}
+
 export async function pickModel(
   ctx: Context,
   tui: TUI,
@@ -267,11 +272,13 @@ export async function pickModel(
   current: ModelSelection | undefined,
   restoreFocus: () => void,
   host?: PanelHost,
+  pickOptions?: PickModelOptions,
 ): Promise<ModelSelection | undefined> {
   const llm = ctx.get('llm')
   if (llm === undefined) return undefined
 
-  const providers = llm.listProviders()
+  const excluded = new Set(pickOptions?.excludeProviders ?? [])
+  const providers = llm.listProviders().filter(provider => !excluded.has(provider.id))
   const models: ListedModel[] = []
   await Promise.all(providers.map(async provider => {
     try {
@@ -463,6 +470,14 @@ export async function pickModel(
      * provider only.
      */
     const pickEffortStage = async (picked: ListedModel): Promise<void> => {
+      // The virtual orchestrator route routes per-role via plugin config and
+      // ignores any outer effort override; skip stage 2 for it.
+      if (picked.provider === 'dsh-orchestrator') {
+        closeStage1()
+        restoreFocus()
+        resolve({ provider: picked.provider, model: picked.id })
+        return
+      }
       // The current effort survives a pick only within the same provider; a
       // new provider starts from its own default behavior.
       const keptEffort =

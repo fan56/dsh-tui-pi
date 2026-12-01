@@ -108,6 +108,11 @@ export interface TuiHandle {
   readonly lastRequest: Container
   /** Fixed dock slot rendered between transcript and editor. */
   readonly status: Container
+  /**
+   * Fixed slot between askUser and the editor — the Orchestrator single-line
+   * status dock renders here when active (zero rows while inactive).
+   */
+  readonly orchestratorDock: Container
   /** The input editor. */
   readonly editor: CwdBorderEditor
   /** Fixed dock slot rendered below the editor. */
@@ -217,6 +222,7 @@ export function startTui(options: StartTuiOptions = {}): TuiHandle {
   // pending).
   const widgets = new Container()
   const askUser = new Container()
+  const orchestratorDock = new Container()
   const transcript = new Container()
   const transcriptView = new ScrollView(transcript, {
     follow: 'end',
@@ -266,6 +272,7 @@ export function startTui(options: StartTuiOptions = {}): TuiHandle {
     { component: status, shrink: 1, minSize: 0 },
     { component: widgets, shrink: 1, minSize: 0 },
     { component: askUser, shrink: 1, minSize: 0 },
+    { component: orchestratorDock, shrink: 1, minSize: 0 },
     { component: editor, shrink: 1, minSize: 3 },
     { component: lastRequest, shrink: 1, minSize: 0 },
     { component: notices, shrink: 1, minSize: 0 },
@@ -334,6 +341,7 @@ export function startTui(options: StartTuiOptions = {}): TuiHandle {
     dock.addChild(status, { shrink: 1, minSize: 0 })
     dock.addChild(widgets, { shrink: 1, minSize: 0 })
     dock.addChild(askUser, { shrink: 1, minSize: 0 })
+    dock.addChild(orchestratorDock, { shrink: 1, minSize: 0 })
     dock.addChild(next, { shrink: 1, minSize: 3 })
     dock.addChild(lastRequest, { shrink: 1, minSize: 0 })
     dock.addChild(notices, { shrink: 1, minSize: 0 })
@@ -412,6 +420,7 @@ export function startTui(options: StartTuiOptions = {}): TuiHandle {
     transcript,
     widgets,
     askUser,
+    orchestratorDock,
     lastRequest,
     status,
     get editor() {

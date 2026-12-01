@@ -122,6 +122,8 @@ export interface KeyBindings {
   /** Pan the workflow widget's horizontal viewport (dsh-workflow). */
   workflowWidgetPanLeft: KeyId
   workflowWidgetPanRight: KeyId
+  /** Open the Orchestrator inspector overlay (`/orchestrator view`). */
+  orchestratorInspector: KeyId
   /**
    * Open the cross-session full-text search overlay (/search).
    * Deliberately NOT ctrl+shift+f: pi-tui's built-in transcript search
@@ -146,6 +148,7 @@ export const DEFAULT_KEYBINDINGS: KeyBindings = {
   workflowWidgetCycle: 'alt+w',
   workflowWidgetPanLeft: 'alt+left',
   workflowWidgetPanRight: 'alt+right',
+  orchestratorInspector: 'alt+o',
 }
 
 /** Live snapshot of everything the decision needs — composed by tui.ts. */
@@ -200,6 +203,7 @@ export type KeyAction =
   | { kind: 'workflow-overlay'; consumes: true }
   | { kind: 'workflow-widget-cycle'; consumes: true }
   | { kind: 'workflow-widget-pan'; direction: 'left' | 'right'; consumes: true }          // Ctrl+O opens the pending queue
+  | { kind: 'orchestrator-inspector'; consumes: true } // Alt+O opens the Orchestrator inspector
   | { kind: 'session-search'; consumes: true }      // Ctrl+Shift+F opens cross-session search
   /**
    * Esc handed to an open popup - the popup closes itself with it (the popup
@@ -425,6 +429,10 @@ export function resolveKeyAction(
   if (matchesKey(data, bindings.workflowWidgetCycle)) return resolveWorkflowWidgetCycle(state)
   if (matchesKey(data, bindings.workflowWidgetPanLeft)) return resolveWorkflowWidgetPan('left')(state)
   if (matchesKey(data, bindings.workflowWidgetPanRight)) return resolveWorkflowWidgetPan('right')(state)
+  if (matchesKey(data, bindings.orchestratorInspector)) {
+    if (state.overlayOpen) return { kind: 'overlay', consumes: false }
+    return { kind: 'orchestrator-inspector', consumes: true }
+  }
   if (matchesKey(data, bindings.sessionSearch)) {
     // Every other app key yields to an open overlay first — the search
     // chord must not stack a panel on top of whatever owns the keyboard.

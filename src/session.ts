@@ -1795,6 +1795,8 @@ export class DshSessionBridge {
         this.handle = adopted
         this.sessionId = sessionId
         this.trackedSessions.add(String(sessionId))
+        const liveSelection = live.model?.current?.()
+        if (liveSelection !== undefined) this.selection = { ...liveSelection }
         // Sync the running flag: an adopted agent may be mid-turn (the bot
         // is driving it) and no status transition will fire — without this
         // the TUI shows idle while the session works.
@@ -1830,6 +1832,8 @@ export class DshSessionBridge {
       })
       this.sessionId = sessionId
       this.trackedSessions.add(String(sessionId))
+      const resumedSelection = this.handle.agent.model?.current?.()
+      if (resumedSelection !== undefined) this.selection = { ...resumedSelection }
       return this.handle
     })()
     this.resuming = task
@@ -1966,6 +1970,21 @@ export class DshSessionBridge {
         const config = event.data.header.config
         if (typeof config.provider === 'string' && typeof config.model === 'string') {
           this.currentRoute = `${config.provider}/${config.model}`
+        }
+        break
+      }
+      case 'model/selection': {
+        // Host-owned durable selection change (e.g. /orchestrator on switching
+        // to the virtual route, or remote surface switch): keep footer sync'd.
+        const sel = event.data as { provider?: unknown; model?: unknown; reasoningEffort?: unknown }
+        if (typeof sel.provider === 'string' && typeof sel.model === 'string') {
+          this.selection = {
+            provider: sel.provider,
+            model: sel.model,
+            ...(typeof sel.reasoningEffort === 'string' && sel.reasoningEffort !== ''
+              ? { reasoningEffort: sel.reasoningEffort as ReasoningEffortId }
+              : {}),
+          }
         }
         break
       }

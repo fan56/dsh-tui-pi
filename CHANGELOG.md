@@ -4,6 +4,17 @@ All notable changes to dsh-tui-pi are documented here, grouped by release.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/);
 this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.40.0] - 2026-12-01
+
+### Added
+- **Full CLI/TUI support for `@aiwayds/dsh-orchestrator`** across four integrated surfaces:
+  - **Single-line Orchestrator Dock above the chat editor**: displays active role (`Planner` / `Executor`), live run state, plan/task badge (`Tasks done/total`), tool & step counters, and right-aligned effective model + reasoning effort (0 height when inactive; responsive width clipping). Native `TodosPanel` is automatically hidden while Orchestrator is active so phase cards and dock own progress cleanly.
+  - **Inline transcript phase & final-reply cards**: incremental `OrchestratorStateFold` (`src/orchestrator-state.ts`) renders left-bordered `Planner` / `Executor` phase cards (with Plan checklist, latest tool, clarify asks, single-line LLM reply preview, full Markdown expansion for Planner direct answers, metrics) and `Final reply` cards (`src/orchestrator-cards.ts`), while muting intermediate assistant stream noise, orchestrator steer notices, and orchestrator tool injections inside active phases.
+  - **Configuration UI (`/orchestrator config` & `/settings -> Plugins -> dsh-orchestrator`)**: supports Global and per-workspace scopes, Planner/Executor model + effort pickers (excluding the virtual `dsh-orchestrator` route), step/failure/review bounds validation, two-step unsaved `Esc` guard, cursor-preserving `FieldPanel` edits, and revision-fenced `settings.mutate` writes (`src/orchestrator-config.ts`).
+  - **3-tab scrollable Inspector overlay (`/orchestrator view` & `Alt+O`)**: `Plan & Notes`, `Phase Replies`, and `Activity & Timeline` tabs with keyboard navigation and customizable `orchestratorInspector` hotkey (`src/orchestrator-inspector.ts`, `src/keymap.ts`, `src/hotkeys.ts`).
+- **Model selection & command modal routing**: `DshSessionBridge` syncs `selection` on `model/selection` events and `resume()`, `pickModel` skips the stage-2 effort picker for `dsh-orchestrator`, and `'orchestrator'` is registered in `MODAL_COMMANDS` (`src/session.ts`, `src/selectors.ts`, `src/index.ts`).
+- **Four-locale i18n coverage** across `en`, `zh-CN`, `ja`, and `ko`.
+
 ## [2.39.0] - 2026-11-28
 
 ### Added
