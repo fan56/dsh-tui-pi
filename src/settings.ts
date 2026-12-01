@@ -155,6 +155,7 @@ export const CATEGORY_MAP: readonly SettingsCategory[] = [
       'dsh-model-sync',
       'dsh-feishu',
       'dsh-llm-proxy',
+      'dsh-orchestrator',
     ],
   },
   // The 0.1.7 agent-preset registry's profile entry id (`agent-preset-registry`
@@ -920,6 +921,11 @@ export interface OpenSettingsBrowserOptions {
    * Without it the Models category's edit action degrades to key-only.
    */
   buildProviderEditFlow?: (options: ProviderEditFlowOptions) => Component
+  /**
+   * Custom inline configuration view for `@aiwayds/dsh-orchestrator`, passed
+   * from index.ts to avoid a settings ↔ orchestrator-config import cycle.
+   */
+  buildOrchestratorConfigView?: (onExit: () => void) => Component
 }
 
 /** What the injected edit-form factory receives (mirrors CustomProviderFlowOptions, edit mode). */
@@ -950,6 +956,8 @@ class SettingsBrowser {
   private readonly onError: (message: string) => void
   private readonly buildProviderEditFlow:
     ((options: ProviderEditFlowOptions) => Component) | undefined
+  private readonly buildOrchestratorConfigView:
+    ((onExit: () => void) => Component) | undefined
 
   private descriptors: SettingsDescriptor[] = []
   /** Rehydrated schema roots, cached per namespace (schemas never change). */
@@ -984,6 +992,7 @@ class SettingsBrowser {
     this.restoreFocus = options.restoreFocus
     this.onError = options.onError
     this.buildProviderEditFlow = options.buildProviderEditFlow
+    this.buildOrchestratorConfigView = options.buildOrchestratorConfigView
     // Assigned here, not as a field initializer: a later field declaration
     // would `defineProperty(…, undefined)` over the promise's resolve.
     this.closed = new Promise<void>(resolve => { this.closeResolve = resolve })
@@ -1117,6 +1126,12 @@ class SettingsBrowser {
       value: this.nsSummary(desc),
       description: this.nsDescription(desc),
       submenu: (_current, done) => {
+        if (desc.ns === 'dsh-orchestrator' && this.buildOrchestratorConfigView !== undefined) {
+          return this.buildOrchestratorConfigView(() => {
+            this.refreshNsList()
+            done()
+          })
+        }
         const section = this.sectionList(desc.ns, [], () => {
           this.refreshNsList()
           done()

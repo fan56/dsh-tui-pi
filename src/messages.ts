@@ -46,6 +46,13 @@ import { buildWelcomeBanner } from './welcome.ts'
 import { formatStartupInfoLines, type StartupSummary } from './startup-info.ts'
 import { t } from './i18n/index.ts'
 import { formatDailyQuote, pickDailyQuote } from './quotes.ts'
+import { OrchestratorFinalCardComponent, OrchestratorPhaseCardComponent } from './orchestrator-cards.ts'
+import {
+  ORCHESTRATOR_PROVIDER,
+  ORCHESTRATOR_TOOL_NAMES,
+  OrchestratorStateFold,
+  type OrchestratorState,
+} from './orchestrator-state.ts'
 
 interface StreamingState {
   turn: number
@@ -187,6 +194,9 @@ export class TranscriptRenderer {
    * resize relayout) re-renders the same lines at the current width.
    */
   private readonly startupInfo: StartupSummary | undefined
+  /** Incremental Orchestrator state + mounted phase/final card components. */
+  private readonly orchestrator = new OrchestratorStateFold()
+  private readonly orchestratorCards = new Map<string, OrchestratorPhaseCardComponent>()
 
   constructor(
     doc: Container,
@@ -207,8 +217,38 @@ export class TranscriptRenderer {
     this.renderWelcome()
   }
 
+  /** Current folded Orchestrator state (O(1) read for dock & inspector). */
+  getOrchestratorState(): OrchestratorState {
+    return this.orchestrator.getState()
+  }
+
+  /** Whether this session has any Orchestrator state/cards worth inspecting. */
+  hasOrchestratorInspectorData(): boolean {
+    return this.orchestrator.hasInspectorData()
+  }
+
   applyEvent(event: SessionEvent): void {
     this.replay.push({ kind: 'event', event })
+    const orc = this.orchestrator.apply(event)
+    for (const updated of orc.updatedCards) {
+      if (updated.kind === 'phase') {
+        this.orchestratorCards.get(updated.key)?.update(updated)
+      }
+    }
+    if (orc.openedCard !== undefined) {
+      const cardComp = new OrchestratorPhaseCardComponent(orc.openedCard, () => this.theme)
+      this.orchestratorCards.set(orc.openedCard.key, cardComp)
+      this.doc.addChild(cardComp)
+      this.doc.addChild(new Spacer(1))
+    }
+    if (orc.openedFinalCard !== undefined) {
+      const finalComp = new OrchestratorFinalCardComponent(orc.openedFinalCard, () => this.theme)
+      this.doc.addChild(finalComp)
+      this.doc.addChild(new Spacer(1))
+    }
+    if (orc.openedCard !== undefined || orc.openedFinalCard !== undefined || orc.updatedCards.length > 0) {
+      this.requestRender()
+    }
     switch (event.type) {
       case 'user/message':
         this.dropStreaming()
@@ -227,6 +267,7 @@ export class TranscriptRenderer {
         break
       case 'assistant/message':
         this.finalizeStreaming()
+        if (this.orchestrator.wasLastAssistantMuted()) break
         this.renderAssistantMessage(event)
         break
       case 'tool/call':
@@ -519,6 +560,8 @@ export class TranscriptRenderer {
     this.lastEcho = undefined
     this.pendingEchoes.length = 0
     this.replay.length = 0
+    this.orchestrator.reset()
+    this.orchestratorCards.clear()
     this.doc.clear()
   }
 
@@ -642,6 +685,9 @@ export class TranscriptRenderer {
       this.renderImages(imageBlocks)
     } else {
       if (text === '' && imageBlocks.length === 0) return
+      // Mute internal orchestrator role-switch steering notices while active
+      // (their transitions already appear as phase cards in the transcript).
+      if ((kind as string) === ORCHESTRATOR_PROVIDER && this.orchestrator.isActive()) return
       // Injected context (agent.inject): file-change notices, skill content, …
       const first = text.split('\n')[0] ?? ''
       const preview = clipToWidth(first, 120)
@@ -665,6 +711,13 @@ export class TranscriptRenderer {
    * their type tag so a future producer stays visible, never silent.
    */
   private renderDeveloperMessage(event: SessionEvent & { type: 'developer/message' }): void {
+    if (this.orchestrator.isActive()) {
+      const onlyOrchestratorTools = event.data.message.content.every(block =>
+        (block.type === 'tool-addition' || block.type === 'tool-removal')
+        && ORCHESTRATOR_TOOL_NAMES.has(block.toolName),
+      )
+      if (onlyOrchestratorTools) return
+    }
     const parts: string[] = []
     for (const block of event.data.message.content) {
       if (block.type === 'tool-addition') parts.push(`+${block.toolName}`)
@@ -705,6 +758,14 @@ export class TranscriptRenderer {
     if (chunk.type !== 'text-delta') return
     const delta = chunk.text ?? ''
     if (delta === '') return
+    if (this.orchestrator.isActive()) {
+      const updated = this.orchestrator.applyStreamDelta(chunk)
+      if (updated !== undefined) {
+        this.orchestratorCards.get(updated.key)?.update(updated)
+        this.requestRender()
+      }
+      return
+    }
 
     if (this.streaming === undefined || this.streaming.turn !== turn || this.streaming.step !== step) {
       this.finalizeStreaming()

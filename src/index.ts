@@ -159,6 +159,9 @@ import { registerApprovalProvider } from './approval.ts'
 import { askLanguageChoice, type AskSeam, type LanguageOutcome } from './language-ask.ts'
 import { checkHostSupport } from './host-version.ts'
 import { installStderrQuiet, setStderrQuietEnabled } from './stderr-quiet.ts'
+import { OrchestratorDock } from './orchestrator-dock.ts'
+import { hasOrchestratorSettings, openOrchestratorConfigPanel, OrchestratorConfigView } from './orchestrator-config.ts'
+import { openOrchestratorInspector } from './orchestrator-inspector.ts'
 
 export const name = 'dsh-tui-pi'
 
@@ -703,6 +706,20 @@ export function apply(ctx: Context, config: TuiSettings): void {
             })
             break
           }
+          case 'orchestrator-inspector': {
+            if (!renderer.hasOrchestratorInspectorData()) {
+              renderer.renderNotice(t('orc.view.empty'), 'info')
+              break
+            }
+            void openOrchestratorInspector(
+              ui.tui,
+              ui.theme,
+              renderer.getOrchestratorState(),
+              refocusEditor,
+              message => renderer.renderNotice(message, 'error'),
+            )
+            break
+          }
           default:
             break
         }
@@ -787,6 +804,12 @@ export function apply(ctx: Context, config: TuiSettings): void {
     }
 
     const renderer = new TranscriptRenderer(ui.transcript, ui.theme, () => ui.requestRender(), startupInfo)
+    const orchestratorDock = new OrchestratorDock(
+      () => ui.theme,
+      () => renderer.getOrchestratorState(),
+      () => agentStatus === 'running',
+    )
+    ui.orchestratorDock.addChild(orchestratorDock)
     // Startup notices for a broken/misleading keybindings file — the TUI keeps
     // running with defaults; the panel shows the same warnings via /hotkeys.
     for (const warning of keyBindings.warnings) {
@@ -892,8 +915,12 @@ export function apply(ctx: Context, config: TuiSettings): void {
         // Think/tool activity, todos and the panel phase machine: the fixed
         // live surfaces above the chat input, never transcript blocks.
         liveWidgets.applyEvent(event)
+        liveWidgets.setOrchestratorActive(renderer.getOrchestratorState().role !== null)
         if (event.type === 'todo/write') {
           liveWidgets.renderTodos(event.data.todos)
+        }
+        if (event.type === 'model/selection') {
+          ui.requestRender()
         }
         if (event.type === 'turn/end') {
           // Review B1, widened in v0.20.1 to EVERY ended turn: any turn end
@@ -2006,6 +2033,13 @@ export function apply(ctx: Context, config: TuiSettings): void {
           onExit,
           onError,
         }),
+        buildOrchestratorConfigView: onExit => new OrchestratorConfigView({
+          ctx,
+          tui: ui.tui,
+          theme: ui.theme,
+          onExit,
+          onError: message => renderer.renderNotice(message, 'error'),
+        }),
         onError: message => {
           // Buffered notice: the settings browser outlives the write, so the
           // line must survive a theme hot-swap (the doc.clear() rebuild).
@@ -2379,7 +2413,10 @@ export function apply(ctx: Context, config: TuiSettings): void {
 
     // Live Todos/Agents widget: spinner + elapsed refresh ~10x/sec while
     // children run (tickLive no-ops when nothing runs).
-    const liveTimer = setInterval(() => liveWidgets.tickLive(), AGENT_TICK_MS)
+    const liveTimer = setInterval(() => {
+      liveWidgets.tickLive()
+      if (orchestratorDock.tick()) ui.requestRender()
+    }, AGENT_TICK_MS)
     liveTimer.unref?.()
 
     /**
@@ -2399,7 +2436,7 @@ export function apply(ctx: Context, config: TuiSettings): void {
      * through this dispatcher, so their names belong here all the same
      * (dropping them in 2.16.0 re-introduced the timeout).
      */
-    const MODAL_COMMANDS = new Set(['settings', 'model', 'think', 'session', 'resume', 'history', 'theme', 'language', 'permission', 'agents', 'subagents', 'login', 'logout', 'skills', 'preset', 'profile-switch', 'profile-cfg', 'wiki', 'vault'])
+    const MODAL_COMMANDS = new Set(['settings', 'model', 'think', 'session', 'resume', 'history', 'theme', 'language', 'permission', 'agents', 'subagents', 'login', 'logout', 'skills', 'preset', 'profile-switch', 'profile-cfg', 'wiki', 'vault', 'orchestrator'])
 
     /** Route one submitted line: dsh slash command first, model prompt second. */
     const submit = async (text: string): Promise<void> => {
@@ -2411,6 +2448,35 @@ export function apply(ctx: Context, config: TuiSettings): void {
       const signal = name !== undefined && MODAL_COMMANDS.has(name)
         ? new AbortController().signal
         : AbortSignal.timeout(90_000)
+      if (name === 'orchestrator') {
+        const sub = tokens[1]?.toLowerCase() ?? ''
+        if (sub === 'config' && hasOrchestratorSettings(ctx)) {
+          await openOrchestratorConfigPanel({
+            ctx,
+            tui: ui.tui,
+            theme: ui.theme,
+            restoreFocus: refocusEditor,
+            onError: message => renderer.renderNotice(message, 'error'),
+          })
+          renderer.renderCommandEcho(line, undefined, '')
+          return
+        }
+        if (sub === 'view' && (hasOrchestratorSettings(ctx) || renderer.hasOrchestratorInspectorData())) {
+          if (!renderer.hasOrchestratorInspectorData()) {
+            renderer.renderCommandEcho(line, undefined, t('orc.view.empty'))
+            return
+          }
+          await openOrchestratorInspector(
+            ui.tui,
+            ui.theme,
+            renderer.getOrchestratorState(),
+            refocusEditor,
+            message => renderer.renderNotice(message, 'error'),
+          )
+          renderer.renderCommandEcho(line, undefined, '')
+          return
+        }
+      }
       // Bare /permission (no arguments) opens the preset picker — UI sugar
       // over dsh's canonical command: a picked row is replayed as
       // `/permission <name>` through the normal execute path below, so the

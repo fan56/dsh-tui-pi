@@ -368,3 +368,20 @@ test('Ctrl+O without a session falls through untouched (no inbox to list)', () =
   assert.equal(action.kind, 'noop')
   assert.equal(action.consumes, false)
 })
+
+// ------------------------------------------------- Alt+O orchestrator inspector --
+
+const ALT_O = '\x1bo'
+
+test('Alt+O opens the orchestrator inspector and consumes the key', () => {
+  assert.equal(DEFAULT_KEYBINDINGS.orchestratorInspector, 'alt+o')
+  const action = resolveKeyAction(ALT_O, state({ hasSession: true }), 1000)
+  assert.equal(action.kind, 'orchestrator-inspector')
+  assert.equal(action.consumes, true)
+})
+
+test('Alt+O yields to an open overlay', () => {
+  const action = resolveKeyAction(ALT_O, state({ overlayOpen: true, hasSession: true }), 1000)
+  assert.equal(action.kind, 'overlay')
+  assert.equal(action.consumes, false)
+})

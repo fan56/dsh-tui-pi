@@ -165,16 +165,17 @@ test('parseKeyInput: empty resets, valid ids pass, typos are rejected', () => {
 
 // --------------------------------------------------------------- table --
 
-test('appHotkeyRows: default table lists the eleven app keys (Ctrl+K overlay + Alt+W cycle + Alt+←/→ pan)', () => {
+test('appHotkeyRows: default table lists the twelve app keys (Ctrl+K overlay + Alt+W cycle + Alt+←/→ pan + Alt+O orchestrator)', () => {
   const rows = appHotkeyRows({})
-  assert.deepEqual(rows.map(row => row.key), ['Esc', 'Ctrl+C', 'Ctrl+D', 'Ctrl+L', 'Ctrl+G', 'Ctrl+O', 'Ctrl+Alt+F', 'Ctrl+K', 'Alt+W', 'Alt+Left', 'Alt+Right'])
-  assert.deepEqual(rows.map(row => row.field), ['escape', 'ctrlC', 'ctrlD', 'modelPicker', 'subagentViewer', 'queuePanel', 'sessionSearch', 'workflowOverlay', 'workflowWidgetCycle', 'workflowWidgetPanLeft', 'workflowWidgetPanRight'])
+  assert.deepEqual(rows.map(row => row.key), ['Esc', 'Ctrl+C', 'Ctrl+D', 'Ctrl+L', 'Ctrl+G', 'Ctrl+O', 'Ctrl+Alt+F', 'Ctrl+K', 'Alt+W', 'Alt+Left', 'Alt+Right', 'Alt+O'])
+  assert.deepEqual(rows.map(row => row.field), ['escape', 'ctrlC', 'ctrlD', 'modelPicker', 'subagentViewer', 'queuePanel', 'sessionSearch', 'workflowOverlay', 'workflowWidgetCycle', 'workflowWidgetPanLeft', 'workflowWidgetPanRight', 'orchestratorInspector'])
   assert.ok(rows.every(row => !row.custom))
   assert.equal(rows[0].action, 'stop the current task — requires two presses (1st arms, 2nd within 500ms fires)')
   assert.match(rows.find(row => row.field === 'queuePanel').action, /pending-message queue/)
   assert.match(rows.find(row => row.field === 'sessionSearch').action, /search/i)
   assert.match(rows.find(row => row.field === 'workflowOverlay').action, /workflow/i)
   assert.match(rows.find(row => row.field === 'workflowWidgetCycle').action, /cycle/i)
+  assert.match(rows.find(row => row.field === 'orchestratorInspector').action, /orchestrator/i)
 })
 
 test('appHotkeyRows: a custom binding replaces the key display and flags the row', () => {
