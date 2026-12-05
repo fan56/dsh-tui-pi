@@ -67,6 +67,43 @@ this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   tests: `test/stderr-quiet.test.mjs` (10 cases) plus a live document-update
   flip in `test/theme-settings.test.mjs`.
 
+### Fixed
+- **The external widget dock no longer touches the filesystem while
+  rendering.** `ExternalWidgetFile.render()` re-scanned
+  `$DSH_HOME/tui-widgets` on EVERY frame — `readdirSync` plus a `statSync`
+  per `<plugin>.<pid>.lines`, with an empty directory re-read endlessly
+  because the cache was keyed on a mtime that never existed. The render path
+  is now IO-free by contract (iron rule 1): it paints a cached snapshot and
+  performs no filesystem call at all, empty directory or not. A directory
+  `fs.watch` (50ms debounce, `unref`'d) refreshes that snapshot off the
+  render path. A stat-only fallback poll (2s) covers what a watcher cannot:
+  the widgets directory being created after mount, a watcher the platform
+  dropped, and a directory removed or swapped under us. The poll always
+  fingerprints every own-pid `*.lines` (plus the directory inode): an
+  in-place content rewrite does not move the directory's mtime, and the
+  inode is not a liveness signal either — Linux frees a removed
+  directory's inode for immediate reuse, so a re-created directory can
+  carry the same number while the old watch is dead. The watcher is a
+  latency optimisation on top (50ms vs 2s), never the source of truth; an
+  inode change merely lets a dead handle be swapped for a live one early.
+  Refresh is signature-based (`<name>@<mtimeMs>@<size>@<ctimeMs>` per file),
+  so a repaint fires only when a row actually changed, an unchanged rewrite
+  is silent, and a rewrite is still seen inside one mtime tick on a
+  coarse-granularity filesystem when its size changed (a same-size,
+  same-tick rewrite is below the resolution of every stat field). Rows are clipped through `clipToWidth` instead
+  of a bare `String.length` slice, so CJK/emoji widget lines are no longer
+  cut mid-glyph (iron rule 3); the writer contract is plain text, styling is
+  the dock's business. The Alt+W cycle signal now writes through
+  `tuiWidgetsDir()` instead of a hardcoded `~/.dsh` path, so `$DSH_HOME` is
+  honoured. `dispose()` closes the watcher and the poll timer (`/reload`,
+  TUI teardown). Regression tests: `test/external-widget-file.test.mjs`
+  (15 cases, including a monkeypatched-fs proof that 100 renders over both
+  an empty and a populated snapshot issue zero readdir/read/stat calls, a
+  positive control that proves the counter harness is not blind, and the
+  lost-watcher / dead-watcher-with-unchanged-inode /
+  removed-and-recreated-directory / swapped-directory / stale-inode /
+  coarse-mtime cases above).
+
 ## [2.38.2] - 2026-11-19
 
 ### Added

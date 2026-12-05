@@ -587,13 +587,29 @@ export class LiveWidgets {
 // External widget files (generic) — how SIBLING plugins (e.g. @aiwayds/
 // dsh-workflow) pin a live widget row into the todosDoc dock WITHOUT this
 // plugin knowing their domain. The contract is a FILE, not a service: each
-// plugin owns `$DSH_HOME/tui-widgets/<pluginId>.lines` and writes its
+// plugin owns `$DSH_HOME/tui-widgets/<pluginId>.<pid>.lines` and writes its
 // current frame lines into it whenever its data changes (lines starting
-// with `#` are metadata and skipped). The dock re-reads on mtime change —
-// ownership stays with the writer; this plugin is a dumb line renderer.
+// with `#` are metadata and skipped). Ownership stays with the writer; this
+// plugin is a dumb line renderer.
+//
+// Rendering is IO-FREE (iron rule 1): the dock paints a cached snapshot, and
+// a watcher refreshes that snapshot off the render path. `fs.watch` on the
+// directory is the primary source. A slow stat-only fallback poll covers what
+// a watcher cannot: a directory that did not exist at mount time, a watch the
+// platform dropped (inotify limits, or the directory itself removed — Linux
+// and macOS deliver one `rename` and then go silent, never an `error`), and a
+// delete-and-recreate that never shows an empty directory to the dock.
+//
+// The poll always stats every own-pid `*.lines` (plus the directory inode).
+// It must NOT rely on the directory alone: an in-place content rewrite does
+// not move the directory mtime, and the inode is not a liveness signal either
+// (Linux releases the watch when the directory is removed, freeing the inode
+// for reuse). The watcher is a latency optimisation on top, never the source
+// of truth.
 // ---------------------------------------------------------------------------
 
-import { rmSync, readdirSync, readFileSync, statSync } from 'node:fs'
+import { readdirSync, readFileSync, rmSync, statSync, watch } from 'node:fs'
+import type { FSWatcher } from 'node:fs'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
 
@@ -602,19 +618,45 @@ export function tuiWidgetsDir(): string {
   return join(process.env.DSH_HOME ?? join(homedir(), '.dsh'), 'tui-widgets')
 }
 
+/** Coalesce a burst of filesystem events into one refresh (writers rewrite per frame). */
+export const WIDGET_WATCH_DEBOUNCE_MS = 50
+/**
+ * Fallback poll cadence. Every tick fingerprints the files on disk: one
+ * `statSync` + `readdirSync` of the directory plus one `statSync` per own-pid
+ * `*.lines`. Tiny (a handful of files) and off the render path — this is the
+ * dock's source of truth, not a backstop for a watcher we trust.
+ */
+export const WIDGET_FALLBACK_POLL_MS = 2000
+
 /** One external widget file renderer, mounted once in the dock. */
 export class ExternalWidgetFile implements Component {
-  private lastMtime = 0
+  /** Cached plain (unstyled) widget rows — the render fast path. */
   private lines: string[] = []
-  private readonly getTheme: () => TuiTheme
+  /** Signature of the last successful read: `<name>@<mtimeMs>@<size>@<ctimeMs>`. */
+  private signature = ''
+  /** Last poll observation: the directory's inode plus every own-pid file signature. */
+  private pollSignature = ''
+  /** Whether a widgets directory existed at the last read (drives watch attach). */
+  private dirSeen = false
+  private watcher: FSWatcher | undefined
+  private debounceTimer: NodeJS.Timeout | undefined
+  private pollTimer: NodeJS.Timeout | undefined
+  private disposed = false
+  private requestRender: () => void = () => {}
 
-  constructor(getTheme: () => TuiTheme) {
-    this.getTheme = getTheme
+  constructor() {
     // Session-bound semantics: widget files are the WRITER's live presence
     // in THIS tui process. A previous tui killed mid-run leaves stale lines
     // behind (its cleanup timers died with it) — wipe them at mount so a
-    // fresh session starts with a clean dock. Writers with genuinely live
-    // runs re-write immediately.
+    // fresh session starts with a clean dock.
+    //
+    // Known, pre-existing trade-off: the wipe keys on the pid alone, and
+    // `/reload` reloads this plugin without changing the pid, so a sibling
+    // plugin's live file in the same process is wiped too. It comes back on
+    // the writer's next update (these files are per-frame snapshots, rewritten
+    // whenever the writer's data changes), not immediately. Narrowing the
+    // wipe to dead pids (a `process.kill(pid, 0)` probe) would close the gap
+    // but is a behaviour change outside this fix.
     try {
       const dir = tuiWidgetsDir()
       const mine = new RegExp(`\\.(${process.pid})\\.lines$`)
@@ -628,43 +670,238 @@ export class ExternalWidgetFile implements Component {
 
   invalidate(): void { /* stateless between renders */ }
 
-  /** Re-read the widgets dir when any file's mtime moved (cheap stat per frame). */
-  private refresh(): void {
-    let dir: string
+  /**
+   * Start watching for widget-file changes. Idempotent; `repaint` is called
+   * whenever the cached snapshot actually changed (never on a no-op event).
+   * Without this the dock stays empty — the class performs no IO during
+   * render, so nothing would ever populate the cache.
+   */
+  start(repaint: () => void): void {
+    if (this.disposed) return
+    this.requestRender = repaint
+    this.refreshNow()
+    this.attachWatch()
+    // Seed the poll baseline from the state just read, so the FIRST poll tick
+    // is a no-op instead of firing a redundant refresh.
+    this.pollSignature = this.pollSignatureNow()
+    this.pollTimer ??= setInterval(() => {
+      if (this.disposed) return
+      const current = this.pollSignatureNow()
+      if (current === this.pollSignature) {
+        // Nothing observed changed. A lost watcher still needs re-attaching:
+        // on Linux/macOS a removed directory kills the watch silently.
+        if (this.watcher === undefined) this.attachWatch()
+        return
+      }
+      this.pollSignature = current
+      this.refreshNow()
+      this.attachWatch()
+    }, WIDGET_FALLBACK_POLL_MS)
+    this.pollTimer.unref?.()
+  }
+
+  /** Stop watching and release every handle (`/reload`, TUI teardown). */
+  dispose(): void {
+    if (this.disposed) return
+    this.disposed = true
+    if (this.debounceTimer !== undefined) clearTimeout(this.debounceTimer)
+    this.debounceTimer = undefined
+    if (this.pollTimer !== undefined) clearInterval(this.pollTimer)
+    this.pollTimer = undefined
+    this.watcher?.close()
+    this.watcher = undefined
+  }
+
+  /**
+   * Inode of the directory the current watcher is attached to. Used ONLY to
+   * decide when to re-attach for latency — see `dropStaleWatch()`.
+   */
+  private watchedIno: number | undefined
+
+  /**
+   * Attach `fs.watch` to the widgets directory. A missing directory throws
+   * ENOENT — the fallback poll retries once it appears.
+   */
+  private attachWatch(): void {
+    if (this.disposed || this.watcher !== undefined) return
+    let w: FSWatcher
+    let ino: number | undefined
     try {
-      dir = tuiWidgetsDir()
-      // Per-session contract: writers suffix their pid (<plugin>.<pid>.lines);
-      // this dock renders only the files of its own process.
-      const names = readdirSync(dir).filter((n) => n.endsWith(`.${process.pid}.lines`)).sort()
-      const lines: string[] = []
-      let newest = 0
-      for (const name of names) {
-        const path = join(dir, name)
-        const mtime = statSync(path).mtimeMs
-        if (mtime > newest) newest = mtime
-        if (mtime === this.lastMtime) continue
-      }
-      if (newest !== this.lastMtime || this.lines.length === 0) {
-        for (const name of names) {
-          try {
-            for (const raw of readFileSync(join(dir, name), 'utf8').split('\n')) {
-              const line = raw.replaceAll('\r', '')
-              if (line !== '' && !line.startsWith('#')) lines.push(line)
-            }
-          } catch { /* a vanished file renders as nothing */ }
-        }
-        this.lines = lines
-        this.lastMtime = newest
-      }
+      ino = statSync(tuiWidgetsDir()).ino
+      w = watch(tuiWidgetsDir(), { persistent: false }, () => {
+        if (this.disposed) return
+        if (this.debounceTimer !== undefined) clearTimeout(this.debounceTimer)
+        this.debounceTimer = setTimeout(() => {
+          this.debounceTimer = undefined
+          if (!this.disposed) this.refreshNow()
+        }, WIDGET_WATCH_DEBOUNCE_MS)
+        this.debounceTimer.unref?.()
+      })
     } catch {
-      this.lines = []
+      // A missing directory throws ENOENT — the fallback poll retries.
+      return
+    }
+    w.on('error', () => {
+      // Close the instance that errored, not whatever `this.watcher` holds by
+      // then (it may already be a replacement).
+      w.close()
+      if (this.watcher === w) {
+        this.watcher = undefined
+        this.watchedIno = undefined
+      }
+    })
+    w.unref?.()
+    this.watcher = w
+    this.watchedIno = ino
+  }
+
+  /**
+   * Drop the watcher if the directory it was attached to is no longer the
+   * directory on disk. LATENCY OPTIMISATION ONLY — never a correctness
+   * mechanism.
+   *
+   * Why it is not correctness: on Linux inotify watches the inode, and when a
+   * directory is removed its inode is released for reuse immediately. A
+   * delete-and-recreate can therefore land on the SAME number (observed in CI:
+   * 8785924 -> 8785924), so "the inode still matches" does not mean the watch
+   * is alive. The only thing that can prove the dock's content is fresh is
+   * `pollSignatureNow()`, which fingerprints the files themselves every tick.
+   *
+   * What this buys: when the inode DOES change (the common case), the dead
+   * handle is closed and a live one attached on this same refresh, so widget
+   * updates go back to 50ms instead of waiting out the 2s poll — and the stale
+   * handle is released instead of lingering for the process lifetime.
+   */
+  private dropStaleWatch(): void {
+    if (this.watcher === undefined) return
+    let currentIno: number | undefined
+    try {
+      currentIno = statSync(tuiWidgetsDir()).ino
+    } catch {
+      currentIno = undefined
+    }
+    if (currentIno !== this.watchedIno) {
+      this.watcher.close()
+      this.watcher = undefined
+      this.watchedIno = undefined
     }
   }
 
+  /**
+   * What the fallback poll compares between ticks: every own-pid `*.lines`
+   * file's `<mtimeMs,size,ctimeMs>`, plus the directory's inode.
+   *
+   * Deliberately NOT "just the directory while a watcher is attached". An
+   * in-place content rewrite does not move the directory's mtime, and the
+   * directory's inode is NOT a reliable liveness signal either: on Linux
+   * inotify releases the watch when the directory is removed, the inode is
+   * then free for reuse, and a delete-and-recreate can land on the same
+   * number — so an inode comparison would see "unchanged" while the watcher is
+   * dead. Checking the files themselves is what makes the poll a real
+   * fallback: it is correct whether the watcher is alive, dead, or was never
+   * attached.
+   *
+   * Cost: one readdir plus a stat per own-pid file, once every few seconds.
+   * The file count is tiny (one per sibling plugin) and this is off the render
+   * path, so it is nothing against the per-frame scan this fix removes. The
+   * watcher's job is latency (50ms vs 2s), not correctness.
+   */
+  private pollSignatureNow(): string {
+    const dir = tuiWidgetsDir()
+    try {
+      const st = statSync(dir)
+      const names = readdirSync(dir).filter((name) => name.endsWith(`.${process.pid}.lines`)).sort()
+      let out = `${dir}@${st.ino}`
+      for (const name of names) {
+        try {
+          const fst = statSync(join(dir, name))
+          out += `|${name}@${fst.mtimeMs}@${fst.size}@${fst.ctimeMs}`
+        } catch {
+          /* a vanished file between readdir and stat */
+        }
+      }
+      return out
+    } catch {
+      return `${dir}@-`
+    }
+  }
+
+  /** One readdir + stat + read pass, off the render path. */
+  private refreshNow(): void {
+    const dir = tuiWidgetsDir()
+    let names: string[]
+    try {
+      // Per-session contract: writers suffix their pid (<plugin>.<pid>.lines);
+      // this dock renders only the files of its own process.
+      names = readdirSync(dir).filter((name) => name.endsWith(`.${process.pid}.lines`)).sort()
+      this.dirSeen = true
+      // Opportunistic latency fix, NOT a liveness check: if the directory on
+      // disk is a different inode than the one the watch belongs to, swap the
+      // handle now so updates return to 50ms and the dead handle is released.
+      // Correctness never depends on this — `pollSignatureNow()` fingerprints
+      // the files every tick either way.
+      this.dropStaleWatch()
+    } catch {
+      this.dirSeen = false
+      this.pollSignature = `${dir}@-`
+      // The directory is gone. On Linux/macOS a watch on a removed directory
+      // dies silently (one `rename`, no `error`), so drop it here: otherwise
+      // `attachWatch()` would keep early-returning on a zombie handle and a
+      // re-created directory would never be watched again.
+      this.watcher?.close()
+      this.watcher = undefined
+      this.watchedIno = undefined
+      if (this.lines.length > 0) {
+        this.lines = []
+        this.signature = ''
+        this.requestRender()
+      }
+      return
+    }
+    // Signature first: when nothing moved, skip every read (the old code
+    // re-read empty directories on every frame). `size` + `ctimeMs` ride along
+    // with `mtimeMs`, so a rewrite is seen even inside one mtime tick on a
+    // coarse-granularity filesystem (HFS+ / ext3 = 1s, FAT = 2s) — as long as
+    // the size changed or ctime crossed a tick. A same-size, same-tick
+    // in-place rewrite is below the resolution of every stat field (known
+    // limitation, see the widget-file contract comment).
+    let next = ''
+    for (const name of names) {
+      try {
+        const st = statSync(join(dir, name))
+        next += `${name}@${st.mtimeMs}@${st.size}@${st.ctimeMs}|`
+      } catch {
+        /* a vanished file between readdir and stat renders as nothing */
+      }
+    }
+    if (next === this.signature) return
+    const lines: string[] = []
+    for (const name of names) {
+      try {
+        for (const raw of readFileSync(join(dir, name), 'utf8').split('\n')) {
+          const line = raw.replaceAll('\r', '')
+          if (line !== '' && !line.startsWith('#')) lines.push(line)
+        }
+      } catch { /* a vanished file renders as nothing */ }
+    }
+    this.signature = next
+    const changed = lines.length !== this.lines.length || lines.some((line, i) => line !== this.lines[i])
+    this.lines = lines
+    if (changed) this.requestRender()
+  }
+
+  /**
+   * Paint the cached rows. NO filesystem access here (iron rule 1) — the
+   * snapshot is refreshed by the watcher/poll instead.
+   *
+   * Writer contract: PLAIN TEXT. Styled rows are not supported — `clipToWidth`
+   * counts SGR fragments as visible columns (iron rule 3: clip plain text
+   * BEFORE applying ANSI), so a row carrying its own escapes would be
+   * truncated early and could leave a dangling sequence. Styling is the dock's
+   * business, not the writer's.
+   */
   render(width: number): string[] {
-    this.refresh()
     if (this.lines.length === 0) return []
-    const theme = this.getTheme()
-    return this.lines.map((line) => (line.length > width ? `${line.slice(0, Math.max(0, width - 1))}…` : line) + theme.palette.fgMuted.slice(0, 0))
+    return this.lines.map((line) => clipToWidth(line, width))
   }
 }
