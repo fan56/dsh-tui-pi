@@ -41,7 +41,7 @@ import { GitBranchWatcher } from './git.ts'
 import { ensureAppendSystemFile, dshHome, migrateAgentsMdTodoSection } from './append-system.ts'
 import { TranscriptRenderer } from './messages.ts'
 import type { PanelHeight } from './activity.ts'
-import { AGENT_TICK_MS, ExternalWidgetFile, LiveWidgets } from './live-widgets.ts'
+import { AGENT_TICK_MS, ExternalWidgetFile, LiveWidgets, tuiWidgetsDir } from './live-widgets.ts'
 import { latestWorkflowRunDir, openWorkflowOverlayPanel, readWorkflowOverlayManifest } from './workflow-overlay-panel.ts'
 import { displayPermissionPreset } from './permission.ts'
 import { pickEffort, pickModel, pickPermission, pickPreset, pickTheme } from './selectors.ts'
@@ -679,7 +679,7 @@ export function apply(ctx: Context, config: TuiSettings): void {
             // file for the dsh-workflow writer (same process pid, per-session
             // seam: writers suffix their pid into the widget file name).
             try {
-              const dir = join(homedir(), '.dsh', 'tui-widgets')
+              const dir = tuiWidgetsDir()
               void mkdir(dir, { recursive: true })
               void writeFile(join(dir, `dsh-workflow.${process.pid}.cycle.signal`), 'next')
             } catch { /* best-effort — the next Alt+W retries */ }
@@ -851,8 +851,11 @@ export function apply(ctx: Context, config: TuiSettings): void {
     )
     // Sibling-plugin widget files ($DSH_HOME/tui-widgets/*.lines — the
     // generic file seam; the writer owns content, this is a dumb renderer).
-    const externalWidgetFile = new ExternalWidgetFile(() => ui.theme)
+    const externalWidgetFile = new ExternalWidgetFile()
     ui.widgets.addChild(externalWidgetFile)
+    // Widget files are watched OFF the render path (iron rule 1): the dock
+    // paints a cached snapshot, the watcher repaints only on a real change.
+    externalWidgetFile.start(() => ui.requestRender())
     // Arm the panel-height hot-reload sink now that the widgets exist: a committed
     // panelHeight change re-budgets the think/tool panels — they are
     // self-drawing, so the next frame already renders at the new height.
@@ -2642,6 +2645,7 @@ export function apply(ctx: Context, config: TuiSettings): void {
       clearInterval(clockTimer)
       clearInterval(liveTimer)
       git.dispose()
+      externalWidgetFile.dispose()
       btwController.dispose()
       applyThemeRef = undefined
       applyPanelHeightRef = undefined

@@ -285,11 +285,15 @@ docs/features/themes.md.
 ## Quality gates
 
 - `pnpm check` (tsc --noEmit) must stay 0 errors.
-- `pnpm test` runs **1554 tests** across 97 test files (per-file totals
+- `pnpm test` runs **1569 tests** across 98 test files (per-file totals
   below; verify after any new logic is added and update if numbers
   move. New pure logic → new test file under `test/` against built
   `lib/` (`node --test`, pretest builds). Update the totals and the
-  per-file list here. The suite is fully green.
+  per-file list here. CI (`.github/workflows/ci.yml`) is the authority.
+  Locally on macOS, four `test/history-viewer.test.mjs` picker cases (:526,
+  :571, :591, :630) time out on their 2000ms `waitFor`; they fail the same
+  way on unmodified origin/main and pass in CI, so they are not a
+  regression signal here.
   - orchestrator-ui 6 + orchestrator-state 5 + orchestrator-config 5 (Orchestrator dock, inline phase/final cards, 3-tab inspector, fold state, and settings panel).
   - approval 17 + dialog-queue 6 (approval decisions, details, cancellation, resize, and modal serialization).
   - ask-user 119 + subagent-policy 44 + btw 45 + subagent-viewer 42 + sessions 44 + retention 40 + skills 36 +
@@ -297,7 +301,7 @@ docs/features/themes.md.
   - login 25 + ask-user-timeout 24 + log-repair 24 + panels 24 + skills-manager 24 + startup-info 24 +
     preset 22 + steer-flow 22 + theme 22 + model-list 21 +
   - messages 20 + settings 21 + welcome 18 + provider-catalog 17 + agent-runtime 16 + hotkeys 16 + theme-canvas 16 + theme-settings 16 +
-  - text 15 + theme-registry 15 + agent-manager 14 + history 13 + footer-hints 13 +
+  - text 15 + theme-registry 15 + external-widget-file 15 + agent-manager 14 + history 13 + footer-hints 13 +
     stop-dialog 12 + session-ch-cache 12 + image-blocks 12 + custom-provider 12 +
   - theme-switch 11 + preset-dialog 11 + preflight-projcache 12 + frame 11 +
     i18n 10 + workspace-presets 9 + permission 9 + history-turns 9 + history-fork 9 + commands 9 + append-system 9 +
