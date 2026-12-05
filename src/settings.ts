@@ -47,6 +47,7 @@ import type {
   SettingsPathOp,
 } from '@deepseek-ai/dsh-settings'
 import {
+  CURSOR_MARKER,
   getKeybindings,
   Input,
   matchesKey,
@@ -620,17 +621,21 @@ export class EditField implements Component {
 
   /**
    * Masked input line for secret fields: a dot row (one dot per visible
-   * column of the value, capped to the popup width) with a `▎` marker at the
-   * cursor position. The real cursor is not rendered — the marker only hints
-   * at the editing position; input semantics live in the internal Input. The
+   * column of the value, capped to the popup width) with the pi-tui
+   * CURSOR_MARKER at the cursor position — the renderer parks the hardware
+   * cursor there, anchoring the IME candidate window. Input semantics live
    * row needs no background of its own — FramedOverlay fills the canvasSubtle
    * backdrop.
    */
   private maskLine(width: number): string {
     const maxDots = Math.max(0, width - 2)
     const dots = '•'.repeat(Math.min(maxDots, visibleWidth(this.input.getValue())))
-    const cursor = Math.min((this.input as unknown as { cursor: number }).cursor, dots.length)
-    return dots.slice(0, cursor) + '▎' + dots.slice(cursor)
+    const cursor = (this.input as unknown as { cursor: number }).cursor
+    // Position the marker by VISIBLE width (value.slice can hold CJK full-width
+    // chars whose column count exceeds their char count). CURSOR_MARKER lets
+    // pi-tui park the hardware cursor here, anchoring the IME candidate window.
+    const markerAt = Math.min(visibleWidth(this.input.getValue().slice(0, cursor)), dots.length)
+    return dots.slice(0, markerAt) + CURSOR_MARKER + dots.slice(markerAt)
   }
 
   handleInput(data: string): void {

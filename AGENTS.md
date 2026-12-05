@@ -285,11 +285,12 @@ docs/features/themes.md.
 ## Quality gates
 
 - `pnpm check` (tsc --noEmit) must stay 0 errors.
-- `pnpm test` runs **1554 tests** across 97 test files (per-file totals
+- `pnpm test` runs **1559 tests** across 98 test files (per-file totals
   below; verify after any new logic is added and update if numbers
   move. New pure logic → new test file under `test/` against built
   `lib/` (`node --test`, pretest builds). Update the totals and the
   per-file list here. The suite is fully green.
+  - ime-cursor 5 (CURSOR_MARKER anchoring on every editable surface — ask-user sentinel edit line + settings secret maskLine).
   - orchestrator-ui 6 + orchestrator-state 5 + orchestrator-config 5 (Orchestrator dock, inline phase/final cards, 3-tab inspector, fold state, and settings panel).
   - approval 17 + dialog-queue 6 (approval decisions, details, cancellation, resize, and modal serialization).
   - ask-user 119 + subagent-policy 44 + btw 45 + subagent-viewer 42 + sessions 44 + retention 40 + skills 36 +

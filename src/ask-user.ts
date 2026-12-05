@@ -78,7 +78,7 @@
  * (https://github.com/juicesharp/rpiv-ask-user-question).
  */
 
-import { getKeybindings, matchesKey, type Component, type KeyId, type TUI } from '@earendil-works/pi-tui'
+import { CURSOR_MARKER, getKeybindings, matchesKey, type Component, type KeyId, type TUI } from '@earendil-works/pi-tui'
 import type { AskUserQuestionAnswer, AskUserQuestionAnswerItem, AskUserQuestionItem, AskUserQuestionOption } from '@deepseek-ai/dsh-user-questions'
 import type { Context } from '@deepseek-ai/cordis'
 import {
@@ -1057,9 +1057,8 @@ export function renderQuestionsView(
     const editingAnchor = !selected && row.kind === 'sentinel'
       && state.customEditingFor === row.questionIndex
     let displayLabel = foldText(row.label)
-    if (row.kind === 'sentinel' && state.customEditingFor === row.questionIndex) {
-      displayLabel = `${state.customInputs[row.questionIndex] ?? ''}_`
-    }
+    const editingSentinel = row.kind === 'sentinel' && state.customEditingFor === row.questionIndex
+    if (editingSentinel) displayLabel = foldText(state.customInputs[row.questionIndex] ?? '')
     // Per-question numbering on every numbered row: options 1..N, sentinel N+1;
     // the confirm pseudo-row keeps its fixed ⏎ symbol instead.
     const number = rowNumber(rows, i)
@@ -1069,6 +1068,16 @@ export function renderQuestionsView(
     // column (past cursor marker, state slot and number).
     const contentIndent = MARKER_W + slot.length + numberPrefix.length
     const segments = wrapText(displayLabel, Math.max(1, widths[0] - contentIndent + MARKER_W))
+    // Append AFTER wrapping: CURSOR_MARKER is a zero-width escape sequence that
+    // must not participate in wrap math. pi-tui finds it each frame and parks
+    // the hardware cursor there, anchoring the IME candidate window to the edit
+    // line instead of wherever the frame's last draw left the cursor. The
+    // editing caret sits at the END of the typed text, so the marker rides the
+    // LAST wrapped segment, not the first.
+    if (editingSentinel) {
+      const last = segments.length - 1
+      segments[last] = (segments[last] ?? '') + CURSOR_MARKER
+    }
     const styleLine = selected || editingAnchor
       ? (line: string): string => fns.accent(BOLD + line + RESET)
       : isSelectedOption || isCustomSentinel ? fns.success : fns.muted
