@@ -219,3 +219,21 @@ test('promotion poll drives takeover from queue once the watched driver lets go'
     rmSync(root, { recursive: true, force: true })
   }
 })
+
+test('getRemoteWatchId() reports the watched id and clears when the watch stops', async () => {
+  const ctx = makeCtxForWatch()
+  const bridge = new DshSessionBridge(ctx, {
+    onLive: () => {}, onStatus: () => {}, onEvent: () => {},
+  }, { remoteTailOptions: { intervalMs: 60_000, decode: ctx.__decode } })
+  assert.equal(bridge.getRemoteWatchId(), undefined, 'nothing watched yet')
+  try {
+    await bridge.watchRemote('remote-1')
+    // The per-workspace activation hook keys off this: while watching another
+    // process's session its events are history, not a local activation.
+    assert.equal(bridge.getRemoteWatchId(), 'remote-1')
+    await bridge.stopRemoteWatch()
+    assert.equal(bridge.getRemoteWatchId(), undefined, 'cleared once the watch ends')
+  } finally {
+    await bridge.dispose()
+  }
+})

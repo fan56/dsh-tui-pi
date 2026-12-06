@@ -285,16 +285,19 @@ docs/features/themes.md.
 ## Quality gates
 
 - `pnpm check` (tsc --noEmit) must stay 0 errors.
-- `pnpm test` runs **1569 tests** across 98 test files (per-file totals
+- `pnpm test` runs **1615 tests** across 101 test files (per-file totals
   below; verify after any new logic is added and update if numbers
   move. New pure logic → new test file under `test/` against built
   `lib/` (`node --test`, pretest builds). Update the totals and the
   per-file list here. CI (`.github/workflows/ci.yml`) is the authority.
-  Locally on macOS, four `test/history-viewer.test.mjs` picker cases (:526,
-  :571, :591, :630) time out on their 2000ms `waitFor`; they fail the same
-  way on unmodified origin/main and pass in CI, so they are not a
-  regression signal here.
-  - orchestrator-ui 6 + orchestrator-state 5 + orchestrator-config 5 (Orchestrator dock, inline phase/final cards, 3-tab inspector, fold state, and settings panel).
+  Locally on macOS, seven tests fail on unmodified origin/main as well and
+  are **not** a regression signal here: four `test/history-viewer.test.mjs`
+  picker cases (:526, :571, :591, :630) time out on their 2000ms `waitFor`,
+  and three `test/image-blocks.test.mjs` attachment cases plus the whole
+  `test/packaged-upgrade.test.mjs` file fail for the same environment
+  reasons (verified by stashing all local changes and re-running). CI is the
+  authority for these.
+  - orchestrator-ui 19 + orchestrator-state 5 + orchestrator-config 11 + model-display 7 + orchestrator-autosave 8 (Orchestrator dock/cards/inspector display names, closed-phase Markdown replies, fold state, settings panel, per-workspace activation memory, replay/resume guards).
   - approval 17 + dialog-queue 6 (approval decisions, details, cancellation, resize, and modal serialization).
   - ask-user 119 + subagent-policy 44 + btw 45 + subagent-viewer 42 + sessions 44 + retention 40 + skills 36 +
   - live 39 + history-viewer 33 + session-reconcile 33 + keymap 31 + model-profiles 31 + clipboard 26 + usage 26 + pending-echo 26 +
@@ -306,7 +309,7 @@ docs/features/themes.md.
   - theme-switch 11 + preset-dialog 11 + preflight-projcache 12 + frame 11 +
     i18n 10 + workspace-presets 9 + permission 9 + history-turns 9 + history-fork 9 + commands 9 + append-system 9 +
   - notice-bridge 8 + font-detect 8 + dev-upgrade 8 + theme-picker 8 + language-ask 8 +
-    repair-session-log 7 + remote-tail 6 + quotes 7 + icons 7 + host-version 7 +
+    repair-session-log 7 + remote-tail 7 + quotes 7 + icons 7 + host-version 7 +
   - hard-exit 3 + tokens 6 + subagent-status-tool 6 + reload 6 + queue-panel 6 + install-font 6 + bridge-stop 6 +
     selection-copy 5 + markdown-latex 5 + mouse-mode 5 + projcache 5 + language-picker 5 +
     transcript-search 4 + skill 4 + schema-model 3 + plugin-inject 2 + session-dir 2.

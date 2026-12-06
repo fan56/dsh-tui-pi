@@ -843,6 +843,7 @@
   "orc.cfg.conflict": "Configuration changed elsewhere; revision refreshed. Press s to save again.",
   "orc.cfg.failed": "Write failed: {error}",
   "orc.cfg.unavailable": "dsh-orchestrator settings are unavailable in this profile.",
+  "orc.autosave.failed": "Could not remember Orchestrator for this workspace: {error}",
   "orc.cfg.footer": "↑↓ move · Enter edit · s save · r discard · Esc close",
   "orc.view.title": "Orchestrator Inspector",
   "orc.view.empty": "No orchestrator activity in this session yet.",

@@ -84,6 +84,7 @@ export function buildOrchestratorDockLayout(
   isRunning: boolean,
   innerWidth: number,
   spinnerFrame = 0,
+  modelName?: string,
 ): DockLineLayout | undefined {
   if (state.role === null) return undefined
 
@@ -130,7 +131,10 @@ export function buildOrchestratorDockLayout(
   const right: DockSegment[] = []
   if (model !== '') {
     const modelBudget = tight ? 18 : compact ? 24 : 32
-    right.push({ kind: 'model', text: clipToWidth(model, modelBudget) })
+    // Catalog display name (name || id) supplied by the live lookup; render
+    // paths only read the passed-in value (no await / no service call here).
+    const label = modelName !== undefined && modelName !== '' ? modelName : model
+    right.push({ kind: 'model', text: clipToWidth(label, modelBudget) })
   } else {
     right.push({ kind: 'model', text: t('orc.dock.notConfigured') })
   }
@@ -149,8 +153,9 @@ export function formatOrchestratorDockPlain(
   isRunning: boolean,
   innerWidth: number,
   spinnerFrame = 0,
+  modelName?: string,
 ): string {
-  const layout = buildOrchestratorDockLayout(state, isRunning, innerWidth, spinnerFrame)
+  const layout = buildOrchestratorDockLayout(state, isRunning, innerWidth, spinnerFrame, modelName)
   if (layout === undefined) return ''
   const leftPlain = layout.left.map(s => s.text).join('  ')
   const rightPlain = layout.right.map(s => s.text).join('  ')
@@ -207,16 +212,20 @@ export class OrchestratorDock implements Component {
   private readonly getTheme: () => TuiTheme
   private readonly getState: () => OrchestratorState
   private readonly isRunningFn: () => boolean
+  /** Synchronous catalog-name getter from the cached lookup (never awaits). */
+  private readonly getModelName: (provider: string, model: string) => string
   private spinnerFrame = 0
 
   constructor(
     getTheme: () => TuiTheme,
     getState: () => OrchestratorState,
     isRunning: () => boolean,
+    getModelName: (provider: string, model: string) => string = () => '',
   ) {
     this.getTheme = getTheme
     this.getState = getState
     this.isRunningFn = isRunning
+    this.getModelName = getModelName
   }
 
   invalidate(): void { /* stateless per frame — reads state & theme via getters */ }
@@ -240,7 +249,10 @@ export class OrchestratorDock implements Component {
     if (state.role === null) return []
     const isRunning = (state.running || this.isRunningFn()) && state.reason !== 'done'
     const innerWidth = Math.max(1, width - 2)
-    const layout = buildOrchestratorDockLayout(state, isRunning, innerWidth, this.spinnerFrame)
+    const modelName = state.selection !== null
+      ? this.getModelName(state.selection.provider, state.selection.model)
+      : ''
+    const layout = buildOrchestratorDockLayout(state, isRunning, innerWidth, this.spinnerFrame, modelName)
     if (layout === undefined) return []
 
     const theme = this.getTheme()
@@ -258,7 +270,7 @@ export class OrchestratorDock implements Component {
       return [`${bg} ${RESET}${leftStyled}${pad}${rightStyled}${bg} ${RESET}`]
     }
 
-    const clipped = formatOrchestratorDockPlain(state, isRunning, innerWidth, this.spinnerFrame)
+    const clipped = formatOrchestratorDockPlain(state, isRunning, innerWidth, this.spinnerFrame, modelName)
     const pad = ' '.repeat(Math.max(0, innerWidth - visibleWidth(clipped)))
     return [`${bg} ${ansiFg(theme.palette.fgMuted)}${clipped}${pad} ${RESET}`]
   }

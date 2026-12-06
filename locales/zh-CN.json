@@ -843,6 +843,7 @@
   "orc.cfg.conflict": "配置已在别处被修改，已刷新 revision；请再按 s 保存。",
   "orc.cfg.failed": "写入失败：{error}",
   "orc.cfg.unavailable": "当前 profile 未启用 dsh-orchestrator 可写配置。",
+  "orc.autosave.failed": "未能记住此工作区的 Orchestrator 配置：{error}",
   "orc.cfg.footer": "↑↓ 移动 · Enter 编辑 · s 保存 · r 放弃 · Esc 关闭",
   "orc.view.title": "Orchestrator 检查器",
   "orc.view.empty": "当前会话还没有 Orchestrator 活动记录。",

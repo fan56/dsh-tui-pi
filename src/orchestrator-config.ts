@@ -162,6 +162,48 @@ export function isRouteReady(route: RouteConfigDraft): boolean {
   return route.provider !== '' && route.model !== '' && route.provider !== ORCHESTRATOR_PROVIDER
 }
 
+/**
+ * Pure decision: should a NEW session in `cwd` auto-enter Orchestrator?
+ * True only when per-workspace scope is on, THIS cwd has an `enabled: true`
+ * override, the config is globally enabled (or the override enables it), and
+ * both role routes are configured and distinct — the same gate the plugin's
+ * `activate()` applies. Reads raw `dsh-orchestrator` settings values so the
+ * caller needs no runtime import of the orchestrator package.
+ */
+export function shouldAutoActivate(values: unknown, cwd: string): boolean {
+  if (cwd === '' || !workspaceScopedOf(values)) return false
+  const overrides = workspaceOverridesOf(values)
+  const key = matchWorkspaceKey(overrides, cwd)
+  if (key === undefined) return false
+  const override = overrides[key]
+  if (override === undefined || override.enabled !== true) return false
+  const base = normalizeOrchestratorConfig(values)
+  const effective = appliedWorkspaceConfig(base, override)
+  if (!effective.enabled) return false
+  return isRouteReady(effective.planner)
+    && isRouteReady(effective.executor)
+    && !sameRouteConfig(effective.planner, effective.executor)
+}
+
+/**
+ * Pure write decision: the `settings.mutate` ops that remember an activation
+ * for `cwd`, or `[]` when nothing is needed (already enabled, unscoped, or no
+ * cwd). The caller supplies the revision; the descriptor proves the schema.
+ */
+export function workspaceEnableOps(values: unknown, cwd: string): SettingsPathOp[] {
+  if (cwd === '' || !workspaceScopedOf(values)) return []
+  const overrides = workspaceOverridesOf(values)
+  const key = matchWorkspaceKey(overrides, cwd)
+  if (key !== undefined) {
+    const override = overrides[key]
+    if (override !== undefined && override.enabled === true) return []
+  }
+  // Write to the EXISTING key when one matched (it may carry a trailing
+  // separator): writing `cwd` verbatim would leave the old entry behind as a
+  // dead shadow key the plugin would then match first.
+  return [{ op: 'set', path: ['workspaces', key ?? cwd, 'enabled'], value: true }]
+}
+
 export function formatOrchestratorRoute(route: RouteConfigDraft): string {
   if (route.provider === '' || route.model === '') return t('orc.cfg.notConfigured')
   return `${route.provider}/${route.model}${route.effort === '' ? '' : ` (${route.effort})`}`
