@@ -258,7 +258,7 @@ docs/features/themes.md.
 3. **All truncation goes through `clipToWidth`** (src/text.ts). Bare
    `String.length` clipping is banned: CJK full-width = 2 columns, graphemes
    never split. **Clip plain text BEFORE applying ANSI** — `clipToWidth`
-   counts SGR fragments as visible columns (verified on pi-tui 0.84.2);
+   counts SGR fragments as visible columns (verified on pi-tui 0.85.1);
    `clipRow`/`clipPanelLine` (activity.ts) encodes that order.
 4. **UI text is English-only** (user requirement). Chinese/emoji *content*
    must render correctly — that means width-safe clipping everywhere.
@@ -285,23 +285,27 @@ docs/features/themes.md.
 ## Quality gates
 
 - `pnpm check` (tsc --noEmit) must stay 0 errors.
-- `pnpm test` runs **1615 tests** across 101 test files (per-file totals
+- `pnpm test` runs **1630 tests** across 102 test files (per-file totals
   below; verify after any new logic is added and update if numbers
   move. New pure logic → new test file under `test/` against built
   `lib/` (`node --test`, pretest builds). Update the totals and the
   per-file list here. CI (`.github/workflows/ci.yml`) is the authority.
-  Locally on macOS, seven tests fail on unmodified origin/main as well and
-  are **not** a regression signal here: four `test/history-viewer.test.mjs`
-  picker cases (:526, :571, :591, :630) time out on their 2000ms `waitFor`,
-  and three `test/image-blocks.test.mjs` attachment cases plus the whole
-  `test/packaged-upgrade.test.mjs` file fail for the same environment
-  reasons (verified by stashing all local changes and re-running). CI is the
-  authority for these.
-  - orchestrator-ui 19 + orchestrator-state 5 + orchestrator-config 11 + model-display 7 + orchestrator-autosave 8 (Orchestrator dock/cards/inspector display names, closed-phase Markdown replies, fold state, settings panel, per-workspace activation memory, replay/resume guards).
+  Locally on macOS, **eight** tests fail on unmodified origin/main as well
+  and are **not** a regression signal here: four
+  `test/history-viewer.test.mjs` picker cases (:526, :571, :591, :630) time
+  out on their 2000ms `waitFor`, three `test/image-blocks.test.mjs`
+  attachment cases, and the whole `test/packaged-upgrade.test.mjs` file —
+  the latter needs network access to registry.npmjs.org for its published
+  baseline, and this environment's `~/.npmrc` carries an unset `${NPM_TOKEN}`
+  (a `pnpm` warning on every invocation), so its baseline install fails. All
+  eight are environment failures (verified by stashing all local changes and
+  re-running: the identical eight fail on a clean tree). CI is the authority
+  for these.
+  - orchestrator-ui 19 + orchestrator-state 5 + orchestrator-config 16 + orchestrator-decision 8 + model-display 7 + orchestrator-autosave 8 (Orchestrator dock/cards/inspector display names, closed-phase Markdown replies, fold state, settings panel, per-workspace activation memory, replay/resume guards).
   - approval 17 + dialog-queue 6 (approval decisions, details, cancellation, resize, and modal serialization).
   - ask-user 119 + subagent-policy 44 + btw 45 + subagent-viewer 42 + sessions 44 + retention 40 + skills 36 +
   - live 39 + history-viewer 33 + session-reconcile 33 + keymap 31 + model-profiles 31 + clipboard 26 + usage 26 + pending-echo 26 +
-  - login 25 + ask-user-timeout 24 + log-repair 24 + panels 24 + skills-manager 24 + startup-info 24 +
+  - login 25 + ask-user-timeout 24 + log-repair 24 + panels 26 + skills-manager 24 + startup-info 24 +
     preset 22 + steer-flow 22 + theme 22 + model-list 21 +
   - messages 20 + settings 21 + welcome 18 + provider-catalog 17 + agent-runtime 16 + hotkeys 16 + theme-canvas 16 + theme-settings 16 +
   - text 15 + theme-registry 15 + external-widget-file 15 + agent-manager 14 + history 13 + footer-hints 13 +
@@ -338,7 +342,7 @@ docs/features/themes.md.
   (~144ms transient `undefined`): wait bounded (the theme-settings
   registration promise pattern) and degrade, never hang startup.
 
-## Known pi-tui 0.84.2 limitations (do not fight them)
+## Known pi-tui 0.85.1 limitations (do not fight them)
 
 - **Layout does not descend into a plain Container**: a Container without a
   layout node renders by concatenation, so a nested ScrollView inside the
@@ -368,7 +372,7 @@ docs/features/themes.md.
   so it cannot get the `canvasSubtle` backdrop. Only the selected row,
   descriptions, scroll info and no-match line are themed.
 - **A truncated label drops the selected-row backdrop after the cut**:
-  pi-tui 0.84.2's `truncateToWidth` terminates any truncated result with a
+  pi-tui 0.85.1's `truncateToWidth` terminates any truncated result with a
   full `\x1b[0m` reset (`finalizeTruncatedResult`), so when a SELECTED skill
   row's label is cut, everything after the cut — the spacing and the
   description — loses the selected background/bold (the `\x1b[0m` ends

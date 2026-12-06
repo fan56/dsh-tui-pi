@@ -143,8 +143,11 @@ function historyFooter(): string {
  * fixed window geometry), and every inner budget derives from it so no
  * footer is ever sliced off. Testable; `rows` injected.
  */
-export function overlayContentBudget(rows: number | undefined = process.stdout.rows): number {
-  return Math.max(6, Math.floor((rows ?? 24) * 0.85) - 4)
+export function overlayContentBudget(
+  rows: number | undefined = process.stdout.rows,
+  percent = 0.85,
+): number {
+  return Math.max(6, Math.floor((rows ?? 24) * percent) - 4)
 }
 
 /**

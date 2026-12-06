@@ -16,6 +16,25 @@ import type { Context } from '@deepseek-ai/cordis'
 import { SettingsConflictError, type SettingsDescriptor, type SettingsPathOp } from '@deepseek-ai/dsh-settings'
 import { getKeybindings, type Component, type TUI } from '@earendil-works/pi-tui'
 import { t } from './i18n/index.ts'
+import { overlayContentBudget } from './history.ts'
+import {
+  applyDecisionBackend,
+  DECISION_LIMITS,
+  DECISION_MODELS_BY_BACKEND,
+  DECISION_THRESHOLD,
+  diffDecisionOps,
+  formatDecisionSummary,
+  normalizeDecisionConfig,
+  probeDecisionKey,
+  validateDecisionConfig,
+  type DecisionBackendName,
+  type DecisionCallSiteKey,
+  type DecisionConfigDraft,
+  type DecisionFieldKey,
+  type DecisionKeySource,
+  type DecisionLimitKey,
+  type DecisionReviewMode,
+} from './orchestrator-decision.ts'
 import { ORCHESTRATOR_PROVIDER } from './orchestrator-state.ts'
 import { autoColumns, FieldPanel, PanelHost, panelThemeFns, TablePanel, type FieldRow, type TableColumn } from './panels.ts'
 import { pickModel } from './selectors.ts'
@@ -29,7 +48,7 @@ export const GLOBAL_SCOPE = '__global__'
 export const ORCHESTRATOR_LIMITS = {
   executorStepCap: { min: 5, max: 500, fallback: 30 },
   toolFailThreshold: { min: 1, max: 20, fallback: 2 },
-  maxReviewRounds: { min: 1, max: 10, fallback: 2 },
+  maxReviewRounds: { min: 1, max: 20, fallback: 10 },
 } as const
 
 export type LimitKey = keyof typeof ORCHESTRATOR_LIMITS
@@ -318,6 +337,8 @@ export interface OrchestratorConfigViewOptions {
   readonly tui: TUI
   readonly theme: TuiTheme
   readonly cwd?: string
+  /** Overlay height fraction used by the caller (85% standalone, 80% /settings). */
+  readonly overlayPercent?: number
   readonly onExit: () => void
   readonly onError?: (message: string) => void
 }
@@ -328,10 +349,606 @@ interface ScopeRow {
   readonly description: string
 }
 
+/** A decision subpage row plus its stable dispatch id (ids never change with a label). */
+type DecisionRowId =
+  | 'heading:master' | 'heading:sites' | 'heading:backend' | 'heading:review' | 'heading:key'
+  | 'enabled' | 'site:classify' | 'site:review' | 'site:goal'
+  | 'backend' | 'model' | 'timeout' | 'retention' | 'reviewMode' | 'threshold' | 'key'
+
+type DecisionRow = readonly [DecisionRowId, FieldRow]
+
+/** One picker row of the decision subpage (backend / model / review mode). */
+interface DecisionChoiceRow {
+  readonly id: string
+  readonly label: string
+  readonly description: string
+}
+
+/** The credentials service leg the decision probe consults; `resolve` is not on settings.ts's seam. */
+interface DecisionCredentialSeam {
+  resolve?(ref: string): Promise<string | undefined>
+}
+
+/**
+ * Label per key source. Written as literal `t('…')` calls (not a map of keys):
+ * the i18n coverage guard only sees string literals, and a computed key would
+ * read as an orphaned catalog entry.
+ */
+function decisionKeySourceLabel(source: DecisionKeySource): string {
+  switch (source) {
+    case 'env': return t('orc.cfg.dec.key.env')
+    case 'credentials': return t('orc.cfg.dec.key.credentials')
+    case 'keychain': return t('orc.cfg.dec.key.keychain')
+    case 'none': return t('orc.cfg.dec.key.none')
+  }
+}
+
+/** Label per call-site switch (literal `t()` calls, same reason as above). */
+function decisionSiteLabel(site: DecisionCallSiteKey): string {
+  switch (site) {
+    case 'decisionClassify': return t('orc.cfg.dec.fieldClassify')
+    case 'decisionReview': return t('orc.cfg.dec.fieldReview')
+    case 'decisionGoal': return t('orc.cfg.dec.fieldGoal')
+  }
+}
+
+/**
+ * The Decision-layer subpage: a self-contained editor over the same
+ * `dsh-orchestrator` settings entry, rendered inside the main view's
+ * `subview` slot.
+ *
+ * It owns its draft and its own `settings.mutate` call — the decision keys are
+ * global-only, so this page never touches the main view's route/workspace
+ * draft or its save path. Every row is read-only under a workspace scope,
+ * matching the desktop card.
+ */
+class DecisionLayerView implements Component {
+  private readonly ctx: Context
+  private readonly tui: TUI
+  private readonly theme: TuiTheme
+  private readonly descriptor: SettingsDescriptor
+  private readonly overlayPercent: number
+  private readonly writable: boolean
+  private readonly scopeOnly: boolean
+  private readonly readOnly: boolean
+  private readonly onExit: () => void
+  private readonly onSaved: (message: string) => void
+
+  private accepted: DecisionConfigDraft
+  private draft: DecisionConfigDraft | undefined
+  private revision: unknown
+  private fieldErrors: Partial<Record<DecisionFieldKey, string>> = {}
+  private statusText: string | undefined
+  private saving = false
+  private confirmDiscardEsc = false
+  private selectedFieldIndex = 0
+  /** Row ids in render order; `handleEditRow` dispatches on these. */
+  private rowIds: readonly DecisionRowId[] = []
+  private panel: FieldPanel | undefined
+  private subview: Component | undefined
+  /** Where the selected backend's key would come from; undefined while unknown. */
+  private keySource: DecisionKeySource | undefined
+  /** Monotonic guard: a stale probe result must not overwrite a newer backend's row. */
+  private keyProbeToken = 0
+  /** Overlay budget at the last rebuild; a terminal resize re-derives the window. */
+  private builtBudget = 0
+
+  constructor(options: {
+    readonly ctx: Context
+    readonly tui: TUI
+    readonly theme: TuiTheme
+    readonly descriptor: SettingsDescriptor
+    readonly overlayPercent: number
+    /** Global settings can be written (profile writable AND global scope). */
+    readonly writable: boolean
+    /** Read-only because this is a workspace scope (not because the profile is locked). */
+    readonly scopeOnly: boolean
+    /** Read-only because the profile/settings service is not writable. */
+    readonly readOnly: boolean
+    readonly onExit: () => void
+    readonly onSaved: (message: string) => void
+  }) {
+    this.ctx = options.ctx
+    this.tui = options.tui
+    this.theme = options.theme
+    this.descriptor = options.descriptor
+    this.overlayPercent = options.overlayPercent
+    this.writable = options.writable
+    this.scopeOnly = options.scopeOnly
+    this.readOnly = options.readOnly
+    this.onExit = options.onExit
+    this.onSaved = options.onSaved
+    this.accepted = normalizeDecisionConfig(options.descriptor.value)
+    this.revision = options.descriptor.revision
+    this.rebuildPanel()
+    void this.refreshKeySource()
+  }
+
+  private values(): DecisionConfigDraft {
+    return this.draft ?? this.accepted
+  }
+
+  private dirty(): boolean {
+    return this.draft !== undefined && diffDecisionOps(this.accepted, this.draft).length > 0
+  }
+
+  /** Re-probe the key chain for the selected backend (read-only; never shows a key). */
+  private async refreshKeySource(): Promise<void> {
+    const token = ++this.keyProbeToken
+    const backend = this.values().decisionBackend
+    this.keySource = undefined
+    const credentials = this.ctx.get('credentials') as DecisionCredentialSeam | undefined
+    const resolver = credentials?.resolve?.bind(credentials)
+    let source: DecisionKeySource = 'none'
+    try {
+      source = await probeDecisionKey(backend, {
+        env: process.env,
+        ...(resolver === undefined ? {} : { credentialResolver: resolver }),
+      })
+    } catch {
+      source = 'none'
+    }
+    if (token !== this.keyProbeToken) return
+    this.keySource = source
+    this.rebuildPanel()
+    this.tui.requestRender()
+  }
+
+  private setFieldError(key: DecisionFieldKey, message: string | undefined): void {
+    if (message === undefined) delete this.fieldErrors[key]
+    else this.fieldErrors[key] = message
+  }
+
+  /** Value cell text with the inline error appended in the attention color. */
+  private withError(key: DecisionFieldKey, value: string): string {
+    const message = this.fieldErrors[key]
+    if (message === undefined) return value
+    return `${value}  ${ansiFg(this.theme.palette.attention)}⚠ ${message}${RESET}`
+  }
+
+  private rebuildPanel(): void {
+    if (this.panel !== undefined) this.selectedFieldIndex = this.panel.selectedIndex()
+    const fns = panelThemeFns(this.theme)
+    const v = this.values()
+    const onOff = (value: boolean): string => (value ? t('orc.cfg.on') : t('orc.cfg.off'))
+
+    const content: string[] = [t('orc.cfg.dec.intro')]
+    // Two INDEPENDENT reasons: a read-only profile and a workspace scope are
+    // distinct conditions and must never swallow each other's hint.
+    if (this.scopeOnly) content.push(t('orc.cfg.dec.scopeOnly'))
+    if (this.readOnly) content.push(t('orc.cfg.readOnly'))
+
+    const backendLabels: Record<DecisionBackendName, string> = {
+      native: t('orc.cfg.dec.backend.native'),
+      go: t('orc.cfg.dec.backend.go'),
+    }
+    const keyLine = this.keySource === undefined
+      ? t('orc.cfg.dec.checking')
+      : decisionKeySourceLabel(this.keySource)
+
+    // Row ids travel alongside the rows: dispatch is positional, never by
+    // comparing display text (a label change must not silently unwire a row).
+    const rows: DecisionRow[] = [
+      ['heading:master', { key: t('orc.cfg.dec.headMaster'), value: '', heading: true }],
+      ['enabled', {
+        key: t('orc.cfg.dec.fieldEnabled'),
+        value: onOff(v.decisionEnabled),
+        editable: this.writable,
+      }],
+      ['heading:sites', { key: t('orc.cfg.dec.headSites'), value: '', heading: true }],
+      ['site:classify', {
+        key: decisionSiteLabel('decisionClassify'),
+        value: onOff(v.decisionClassify),
+        editable: this.writable,
+      }],
+      ['site:review', {
+        key: decisionSiteLabel('decisionReview'),
+        value: onOff(v.decisionReview),
+        editable: this.writable,
+      }],
+      ['site:goal', {
+        key: decisionSiteLabel('decisionGoal'),
+        value: onOff(v.decisionGoal),
+        editable: this.writable,
+      }],
+      ['heading:backend', { key: t('orc.cfg.dec.headBackend'), value: '', heading: true }],
+      ['backend', {
+        key: t('orc.cfg.dec.fieldBackend'),
+        value: backendLabels[v.decisionBackend],
+        editable: this.writable,
+      }],
+      ['model', {
+        key: t('orc.cfg.dec.fieldModel'),
+        value: this.withError(
+          'decisionModel',
+          v.decisionModel === '' ? t('orc.cfg.dec.modelDefault') : v.decisionModel,
+        ),
+        editable: this.writable,
+      }],
+      ['timeout', {
+        key: t('orc.cfg.dec.fieldTimeout'),
+        value: this.withError(
+          'decisionTimeoutMs',
+          `${v.decisionTimeoutMs}  (${DECISION_LIMITS.decisionTimeoutMs.min}–${DECISION_LIMITS.decisionTimeoutMs.max})`,
+        ),
+        editable: this.writable,
+      }],
+      ['retention', {
+        key: t('orc.cfg.dec.fieldRetention'),
+        value: this.withError(
+          'decisionLogRetentionDays',
+          `${v.decisionLogRetentionDays}  (${DECISION_LIMITS.decisionLogRetentionDays.min}–${DECISION_LIMITS.decisionLogRetentionDays.max})`,
+        ),
+        editable: this.writable,
+      }],
+      ['heading:review', { key: t('orc.cfg.dec.headReview'), value: '', heading: true }],
+      ['reviewMode', {
+        key: t('orc.cfg.dec.fieldReviewMode'),
+        value: v.decisionReviewMode,
+        editable: this.writable,
+      }],
+      ['threshold', {
+        key: t('orc.cfg.dec.fieldThreshold'),
+        value: this.withError(
+          'decisionReviewThreshold',
+          `${v.decisionReviewThreshold}  (${DECISION_THRESHOLD.min}–${DECISION_THRESHOLD.max})`,
+        ),
+        editable: this.writable,
+      }],
+      ['heading:key', { key: t('orc.cfg.dec.headKey'), value: '', heading: true }],
+      ['key', { key: t('orc.cfg.dec.fieldKey'), value: keyLine, editable: false }],
+    ]
+    this.rowIds = rows.map(([id]) => id)
+
+    this.builtBudget = overlayContentBudget(undefined, this.overlayPercent)
+    // Full page height = title + (blank + content lines + blank) + table
+    // (4 frame rows + body) + optional status (blank + line) + blank + footer.
+    // Reserve one extra line for a status message even when none is showing,
+    // so the saved/modelReset/unsaved-Esc lines never slice the footer off.
+    // FieldPanel emits: title, [blank, content..., blank], 3 top-frame rows,
+    // body, 1 bottom rule, [blank, status], blank, footer. `maxBodyRows`
+    // COUNTS the 4 frame rows itself, so subtract the other lines only.
+    const chrome = 1 /* title */ + content.length /* no content gap */
+      + 2 /* status */ + 1 /* blank */ + 1 /* footer */
+    const maxBodyRows = Math.max(5, this.builtBudget - chrome)
+    this.panel = new FieldPanel(this.theme, {
+      title: fns.accent(BOLD + t('orc.cfg.dec.title') + RESET),
+      content,
+      fields: rows.map(([, row]) => row),
+      preselect: this.selectedFieldIndex,
+      onEdit: index => { this.handleEditRow(index) },
+      onCancel: () => { this.handleRequestClose() },
+      footer: t('orc.cfg.dec.footer'),
+      shortcuts: { s: () => { void this.save() } },
+      status: () => this.statusText,
+      maxBodyRows,
+      headingGap: false,
+      contentGap: false,
+    })
+  }
+
+  /** Dispatch on the row id, never on the rendered label (see `rebuildPanel`). */
+  private handleEditRow(index: number): void {
+    const id = this.rowIds[index]
+    if (id === undefined) return
+    // The key row is a read-only status line, not an edit target: it must not
+    // raise a write-permission error either.
+    if (id === 'key') return
+    if (!this.writable) {
+      this.statusText = this.readOnly ? t('orc.cfg.readOnly') : t('orc.cfg.dec.scopeOnly')
+      this.tui.requestRender()
+      return
+    }
+    const v = this.values()
+    switch (id) {
+      case 'enabled':
+        this.editDraft('decisionEnabled', current => ({ ...current, decisionEnabled: !current.decisionEnabled }))
+        return
+      case 'site:classify':
+        this.editDraft('decisionClassify', current => ({ ...current, decisionClassify: !current.decisionClassify }))
+        return
+      case 'site:review':
+        this.editDraft('decisionReview', current => ({ ...current, decisionReview: !current.decisionReview }))
+        return
+      case 'site:goal':
+        this.editDraft('decisionGoal', current => ({ ...current, decisionGoal: !current.decisionGoal }))
+        return
+      case 'backend':
+        this.openChoicePicker(
+          t('orc.cfg.dec.backendPicker'),
+          t('orc.cfg.dec.fieldBackend'),
+          [
+            { id: 'native', label: 'native', description: t('orc.cfg.dec.backend.nativeDesc') },
+            { id: 'go', label: 'go', description: t('orc.cfg.dec.backend.goDesc') },
+          ],
+          v.decisionBackend,
+          row => this.applyBackend(row.id as DecisionBackendName),
+        )
+        return
+      case 'model': {
+        const models = DECISION_MODELS_BY_BACKEND[v.decisionBackend]
+        this.openChoicePicker(
+          t('orc.cfg.dec.modelPicker'),
+          t('orc.cfg.dec.fieldModel'),
+          models.map(model => ({
+            id: model,
+            label: model === '' ? t('orc.cfg.dec.modelDefault') : model,
+            description: model === '' ? v.decisionBackend : '',
+          })),
+          v.decisionModel,
+          row => this.editDraft('decisionModel', current => ({ ...current, decisionModel: row.id })),
+        )
+        return
+      }
+      case 'reviewMode':
+        this.openChoicePicker(
+          t('orc.cfg.dec.reviewModePicker'),
+          t('orc.cfg.dec.fieldReviewMode'),
+          [
+            { id: 'hint', label: 'hint', description: t('orc.cfg.dec.reviewMode.hintDesc') },
+            { id: 'gate', label: 'gate', description: t('orc.cfg.dec.reviewMode.gateDesc') },
+          ],
+          v.decisionReviewMode,
+          row => this.editDraft('decisionReviewMode', current => ({ ...current, decisionReviewMode: row.id as DecisionReviewMode })),
+        )
+        return
+      case 'timeout':
+        this.openCountEditor('decisionTimeoutMs', t('orc.cfg.dec.fieldTimeout'))
+        return
+      case 'retention':
+        this.openCountEditor('decisionLogRetentionDays', t('orc.cfg.dec.fieldRetention'))
+        return
+      case 'threshold':
+        this.openThresholdEditor()
+        return
+      default:
+        return
+    }
+  }
+
+  private editDraft(
+    key: DecisionFieldKey,
+    mutate: (current: DecisionConfigDraft) => DecisionConfigDraft,
+  ): void {
+    this.confirmDiscardEsc = false
+    this.statusText = undefined
+    // Clear the edited row's inline error at once; save() re-validates all.
+    this.setFieldError(key, undefined)
+    this.draft = mutate(this.values())
+    this.rebuildPanel()
+    this.tui.requestRender()
+  }
+
+  private applyBackend(backend: DecisionBackendName): void {
+    const result = applyDecisionBackend(this.values(), backend)
+    const current = this.values()
+    if (result.draft.decisionBackend === current.decisionBackend && !result.resetModel) {
+      // Same backend and nothing to reset. The picker already unmounted, so the
+      // subview must still repaint or the screen freezes until the next key.
+      this.tui.requestRender()
+      return
+    }
+    this.confirmDiscardEsc = false
+    this.draft = result.draft
+    this.setFieldError('decisionModel', undefined)
+    this.statusText = result.resetModel ? t('orc.cfg.dec.modelReset') : undefined
+    // Reset the key row to "checking…" and paint it before awaiting the
+    // probe — otherwise it shows the PREVIOUS backend's leg for up to 3s.
+    this.keySource = undefined
+    this.rebuildPanel()
+    this.tui.requestRender()
+    void this.refreshKeySource()
+  }
+
+  private openChoicePicker(
+    title: string,
+    columnTitle: string,
+    rows: readonly DecisionChoiceRow[],
+    currentId: string,
+    onPick: (row: DecisionChoiceRow) => void,
+  ): void {
+    const columns: readonly TableColumn[] = autoColumns(
+      [
+        { key: 'label', title: columnTitle, cap: 40 },
+        { key: 'description', title: t('orc.cfg.colNote') },
+      ],
+      rows,
+      (row, key) => (key === 'description' ? row.description : row.label),
+    )
+    this.subview = new TablePanel<DecisionChoiceRow>(this.theme, {
+      title,
+      columns,
+      rows,
+      renderCell: (row, col) => (col.key === 'description' ? row.description : row.label),
+      preselect: Math.max(0, rows.findIndex(row => row.id === currentId)),
+      onSelect: row => {
+        this.subview = undefined
+        onPick(row)
+      },
+      onCancel: () => {
+        this.subview = undefined
+        this.tui.requestRender()
+      },
+    })
+    this.tui.requestRender()
+  }
+
+  private openCountEditor(key: DecisionLimitKey, title: string): void {
+    const bounds = DECISION_LIMITS[key]
+    const rangeError = (): ParseOutcome => ({
+      kind: 'error',
+      error: t('orc.cfg.errRange', { min: String(bounds.min), max: String(bounds.max) }),
+    })
+    this.subview = new EditField(this.tui, {
+      title,
+      subtitle: t('orc.cfg.countRangeHint', {
+        min: String(bounds.min),
+        max: String(bounds.max),
+        fallback: String(bounds.fallback),
+      }),
+      initial: String(this.values()[key]),
+      parse: (text): ParseOutcome => {
+        const trimmed = text.trim()
+        if (trimmed === '') return { kind: 'keep' }
+        if (!/^\d+$/.test(trimmed)) return rangeError()
+        const n = Number(trimmed)
+        if (!Number.isInteger(n) || n < bounds.min || n > bounds.max) return rangeError()
+        return { kind: 'value', value: n }
+      },
+      onCommit: async outcome => {
+        if (outcome.kind === 'value' && typeof outcome.value === 'number') {
+          this.editDraft(key, current => ({ ...current, [key]: outcome.value as number }))
+        }
+        return undefined
+      },
+      onDone: () => {
+        this.subview = undefined
+        this.rebuildPanel()
+        this.tui.requestRender()
+      },
+      onError: message => { this.statusText = message },
+    }, this.theme)
+    this.tui.requestRender()
+  }
+
+  private openThresholdEditor(): void {
+    const rangeError = (): ParseOutcome => ({ kind: 'error', error: t('orc.cfg.dec.errThreshold') })
+    this.subview = new EditField(this.tui, {
+      title: t('orc.cfg.dec.fieldThreshold'),
+      subtitle: t('orc.cfg.dec.thresholdHint', {
+        min: String(DECISION_THRESHOLD.min),
+        max: String(DECISION_THRESHOLD.max),
+        fallback: String(DECISION_THRESHOLD.fallback),
+      }),
+      initial: String(this.values().decisionReviewThreshold),
+      parse: (text): ParseOutcome => {
+        const trimmed = text.trim()
+        if (trimmed === '') return { kind: 'keep' }
+        if (!/^\d+(\.\d+)?$/.test(trimmed)) return rangeError()
+        const n = Number(trimmed)
+        if (!Number.isFinite(n) || n < DECISION_THRESHOLD.min || n > DECISION_THRESHOLD.max) return rangeError()
+        return { kind: 'value', value: n }
+      },
+      onCommit: async outcome => {
+        if (outcome.kind === 'value' && typeof outcome.value === 'number') {
+          this.editDraft('decisionReviewThreshold', current => ({ ...current, decisionReviewThreshold: outcome.value as number }))
+        }
+        return undefined
+      },
+      onDone: () => {
+        this.subview = undefined
+        this.rebuildPanel()
+        this.tui.requestRender()
+      },
+      onError: message => { this.statusText = message },
+    }, this.theme)
+    this.tui.requestRender()
+  }
+
+  private handleRequestClose(): void {
+    if (this.dirty() && !this.confirmDiscardEsc) {
+      this.confirmDiscardEsc = true
+      this.statusText = t('orc.cfg.unsavedEsc')
+      this.tui.requestRender()
+      return
+    }
+    // Invalidate any in-flight key probe: its callback must not rebuild a panel
+    // that is no longer mounted.
+    ++this.keyProbeToken
+    this.onExit()
+  }
+
+  private async save(): Promise<void> {
+    if (this.saving || !this.writable) return
+    const settings = this.ctx.get('settings')
+    if (settings === undefined) {
+      this.statusText = t('orc.cfg.unavailable')
+      this.tui.requestRender()
+      return
+    }
+    const next = this.values()
+    const errors = validateDecisionConfig(next)
+    this.fieldErrors = {}
+    if (errors.length > 0) {
+      for (const error of errors) this.setFieldError(error.key, error.message)
+      this.statusText = errors[0].message
+      this.rebuildPanel()
+      this.tui.requestRender()
+      return
+    }
+    const ops = diffDecisionOps(this.accepted, next)
+    if (ops.length === 0) {
+      this.draft = undefined
+      this.confirmDiscardEsc = false
+      this.statusText = t('orc.cfg.noChanges')
+      this.rebuildPanel()
+      this.tui.requestRender()
+      return
+    }
+
+    this.saving = true
+    this.confirmDiscardEsc = false
+    this.statusText = t('orc.cfg.saving')
+    this.tui.requestRender()
+    try {
+      await settings.mutate(ORCHESTRATOR_CONFIG_NS, ops, this.revision as Parameters<typeof settings.mutate>[2])
+      // Symmetric with handleRequestClose: the subpage is about to unmount, so
+      // an in-flight key probe must not rebuild a panel nobody renders any more.
+      ++this.keyProbeToken
+      this.onSaved(t('orc.cfg.dec.saved'))
+    } catch (error: unknown) {
+      if (error instanceof SettingsConflictError || (error instanceof Error && error.name === 'SettingsConflictError')) {
+        // One retry is the contract: adopt the fresh descriptor so the next `s`
+        // is not fenced out by the revision we just lost.
+        const fresh = this.ctx.get('settings')?.describe().find(d => d.ns === ORCHESTRATOR_CONFIG_NS)
+        if (fresh !== undefined) {
+          this.revision = fresh.revision
+          this.accepted = normalizeDecisionConfig(fresh.value)
+        }
+        this.statusText = t('orc.cfg.conflict')
+      } else {
+        const message = error instanceof Error ? error.message : String(error)
+        this.statusText = t('orc.cfg.failed', { error: message })
+      }
+      this.rebuildPanel()
+    } finally {
+      this.saving = false
+      this.tui.requestRender()
+    }
+  }
+
+  invalidate(): void {
+    this.subview?.invalidate()
+    this.panel?.invalidate()
+  }
+
+  render(width: number): string[] {
+    if (this.subview !== undefined) return this.subview.render(width)
+    if (overlayContentBudget(undefined, this.overlayPercent) !== this.builtBudget) this.rebuildPanel()
+    return this.panel?.render(width) ?? []
+  }
+
+  handleInput(data: string): void {
+    if (this.saving) return
+    if (this.subview !== undefined) {
+      this.subview.handleInput?.(data)
+      return
+    }
+    this.panel?.handleInput(data)
+  }
+}
+
 /**
  * Interactive Orchestrator configuration view built over `FieldPanel` +
  * `EditField` + `pickModel` (filtering out `dsh-orchestrator`).
  */
+/**
+ * Position of the `Decision layer` entry row in the main field table
+ * (`rebuildPanel`). It is navigation, not a value: dispatch is positional, so
+ * this constant is the single source of truth for both the row and the guard.
+ */
+const DECISION_ENTRY_INDEX = 3
+
 export class OrchestratorConfigView implements Component {
   private readonly ctx: Context
   private readonly tui: TUI
@@ -339,6 +956,9 @@ export class OrchestratorConfigView implements Component {
   private readonly cwd: string
   private readonly onExit: () => void
   private readonly onError: ((message: string) => void) | undefined
+  private readonly overlayPercent: number
+  /** Last derived overlay content budget; drives the resize re-derivation. */
+  private builtBudget = 0
 
   private descriptor: SettingsDescriptor | undefined
   private writable = false
@@ -358,6 +978,7 @@ export class OrchestratorConfigView implements Component {
     this.cwd = options.cwd ?? process.cwd()
     this.onExit = options.onExit
     this.onError = options.onError
+    this.overlayPercent = options.overlayPercent ?? 0.85
     this.reloadDescriptor()
     // Default edit scope to the active workspace when per-workspace overrides
     // exist for it (matching the Web UI's workspace-aware convenience).
@@ -468,6 +1089,14 @@ export class OrchestratorConfigView implements Component {
         editable: this.writable,
       },
       {
+        key: t('orc.cfg.dec.entry'),
+        value: formatDecisionSummary(normalizeDecisionConfig(layers.raw)),
+        // Navigation row: Enter always opens the subpage (browse-only under a
+        // read-only profile), so the `✎` affordance is unconditional — every
+        // other row gates it on `writable`, this one gates the EDIT, not the nav.
+        editable: true,
+      },
+      {
         key: t('orc.cfg.fieldPlanner'),
         value: formatOrchestratorRoute(v.planner),
         editable: this.writable,
@@ -494,6 +1123,13 @@ export class OrchestratorConfigView implements Component {
       },
     ]
 
+    // Same line budget as the Decision subpage: the 24-row terminal must never
+    // slice the footer or the bottom rule off the main panel either.
+    this.builtBudget = overlayContentBudget(undefined, this.overlayPercent)
+    const chrome = 1 /* title */ + content.length /* no content gap */
+      + 2 /* status */ + 1 /* blank */ + 1 /* footer */
+    const maxBodyRows = Math.max(5, this.builtBudget - chrome)
+
     this.fieldPanel = new FieldPanel(this.theme, {
       title: fns.accent(BOLD + t('orc.cfg.title') + RESET),
       content,
@@ -502,6 +1138,8 @@ export class OrchestratorConfigView implements Component {
       onEdit: index => { this.handleEditField(index) },
       onCancel: () => { this.handleRequestClose() },
       footer: t('orc.cfg.footer'),
+      maxBodyRows,
+      contentGap: false,
       shortcuts: {
         s: () => { void this.save() },
         r: () => { this.discard() },
@@ -534,12 +1172,19 @@ export class OrchestratorConfigView implements Component {
   }
 
   private handleEditField(index: number): void {
+    const layers = this.currentLayers()
+    // The Decision-layer entry (DECISION_ENTRY_INDEX) is BROWSE-ONLY navigation:
+    // it must stay reachable under a read-only profile so the subpage can show
+    // the current config and key status. Only value edits need write permission.
+    if (index === DECISION_ENTRY_INDEX) {
+      this.openDecisionLayer(layers.scopedPath === undefined)
+      return
+    }
     if (!this.writable) {
       this.statusText = t('orc.cfg.readOnly')
       this.tui.requestRender()
       return
     }
-    const layers = this.currentLayers()
     switch (index) {
       case 0: {
         // Toggle workspaceScoped; resets scope to Global just like Web.
@@ -569,24 +1214,60 @@ export class OrchestratorConfigView implements Component {
       case 2:
         this.editDraft(cur => ({ ...cur, enabled: !cur.enabled }))
         break
-      case 3:
+      case 4:
         void this.openRolePicker('planner')
         break
-      case 4:
+      case 5:
         void this.openRolePicker('executor')
         break
-      case 5:
+      case 6:
         this.openCountEditor('executorStepCap', t('orc.cfg.fieldStepCap'))
         break
-      case 6:
+      case 7:
         this.openCountEditor('toolFailThreshold', t('orc.cfg.fieldFailThreshold'))
         break
-      case 7:
+      case 8:
         this.openCountEditor('maxReviewRounds', t('orc.cfg.fieldReviewRounds'))
         break
       default:
         break
     }
+  }
+
+  /** Open the Decision-layer subpage (global-only; read-only under a workspace scope). */
+  private openDecisionLayer(globalScope: boolean): void {
+    const descriptor = this.descriptor
+    if (descriptor === undefined) return
+    this.subview = new DecisionLayerView({
+      ctx: this.ctx,
+      tui: this.tui,
+      theme: this.theme,
+      descriptor,
+      overlayPercent: this.overlayPercent,
+      writable: this.writable && globalScope,
+      scopeOnly: !globalScope,
+      readOnly: !this.writable,
+      onExit: () => {
+        this.subview = undefined
+        // Discard path: reload the descriptor but deliberately do NOT adopt its
+        // revision into the parent draft — an external write must still surface
+        // as a conflict on the parent's next `s` instead of being skipped.
+        this.reloadDescriptor()
+        this.rebuildPanel()
+        this.tui.requestRender()
+      },
+      onSaved: message => {
+        this.subview = undefined
+        this.reloadDescriptor()
+        // The descriptor's revision moved; keep a parent draft in step so the
+        // next `s` does not eat a spurious SettingsConflictError.
+        if (this.draft !== undefined) this.draft = { ...this.draft, revision: this.descriptor?.revision }
+        this.statusText = message
+        this.rebuildPanel()
+        this.tui.requestRender()
+      },
+    })
+    this.tui.requestRender()
   }
 
   private openScopePicker(): void {
@@ -794,6 +1475,9 @@ export class OrchestratorConfigView implements Component {
       ]
     }
     if (this.subview !== undefined) return this.subview.render(width)
+    // Resize: the budget is a function of the terminal height, so re-derive the
+    // field window instead of keeping a stale one from the previous geometry.
+    if (overlayContentBudget(undefined, this.overlayPercent) !== this.builtBudget) this.rebuildPanel()
     return this.fieldPanel?.render(width) ?? []
   }
 
