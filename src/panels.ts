@@ -248,6 +248,11 @@ export class ListController {
   }
 }
 
+/** Strip SGR codes from a rendered line for a plain-text comparison. */
+function stripAnsiForMatch(line: string): string {
+  return line.replace(/\x1b\[[0-9;]*m/g, '').trim()
+}
+
 /** Render the ▸/spaces row marker for the selected row. */
 export function rowMarker(selected: boolean): string {
   return selected ? '▸ ' : '  '
@@ -547,6 +552,11 @@ export interface FieldRow {
   key: string
   value: string
   editable?: boolean
+  /**
+   * Section heading: renders `key` as a full-width title, draws no table
+   * separator or ✎ affordance, and is skipped by cursor navigation.
+   */
+  heading?: true
 }
 
 /** Options for a FieldPanel. */
@@ -565,6 +575,21 @@ export interface FieldPanelOptions {
   shortcuts?: Readonly<Record<string, () => void>>
   /** Live status line (attention-colored) shown above the footer. */
   status?: () => string | undefined
+  /**
+   * Cap on the lines between the top and bottom table rules — the frame's
+   * four rule/header lines are included in the count. Overlays are
+   * top-anchored hard slices in pi-tui, so a panel taller than the overlay
+   * budget loses its tail; the field rows scroll to keep the cursor visible.
+   * The title, content block, status line and footer are outside the cap.
+   */
+  maxBodyRows?: number
+  /**
+   * Draw a blank separator line above a section heading (default true).
+   * Tight overlays can turn this off to save one line per section.
+   */
+  headingGap?: boolean
+  /** Draw blank lines around the content block (default true). Tight overlays can save 2 rows. */
+  contentGap?: boolean
 }
 
 /**
@@ -577,13 +602,23 @@ export class FieldPanel implements Component {
   private readonly options: FieldPanelOptions
   private readonly controller: ListController
   private readonly keyWidth: number
+  /** Last render's body window [start, end) when scrolled, else undefined. */
+  private bodyWindow: { start: number; end: number; total: number } | undefined
 
   constructor(theme: TuiTheme, options: FieldPanelOptions) {
     this.theme = theme
     this.options = options
-    this.controller = new ListController(() => options.fields.length)
+    // Headings are structural rows: the cursor never rests on one.
+    this.controller = new ListController(
+      () => options.fields.length,
+      12,
+      i => options.fields[i]?.heading !== true,
+    )
     if (options.preselect !== undefined) this.controller.setIndex(options.preselect)
-    this.keyWidth = Math.max(...options.fields.map(field => visibleWidth(field.key)), 1)
+    this.keyWidth = Math.max(
+      ...options.fields.filter(field => field.heading !== true).map(field => visibleWidth(field.key)),
+      1,
+    )
   }
 
   /** Currently focused field row index. */
@@ -599,11 +634,12 @@ export class FieldPanel implements Component {
     const wrap = Math.max(2, width - 2)
     const lines: string[] = [title]
     if (content !== undefined) {
-      lines.push('')
+      const gap = this.options.contentGap !== false
+      if (gap) lines.push('')
       for (const line of content) {
         lines.push(fns.muted(clipToWidth(line === '' ? ' ' : line, wrap)))
       }
-      lines.push('')
+      if (gap) lines.push('')
     }
 
     // The FW table look: the booktabs trio (TOP ┬ / header / MID ┼ /
@@ -618,15 +654,57 @@ export class FieldPanel implements Component {
     lines.push(fns.subtle(clipToWidth(tableHeaderLine(columns, widths), wrap)))
     lines.push(fns.subtle(clipToWidth(tableRuleLine(widths, '┼'), wrap)))
 
+    // Every field row renders as ONE line (headings included, plus the blank
+    // separator above a mid-table heading), so the body window can be clamped
+    // before anything is painted. Without a cap the panel keeps its historical
+    // "render everything" behaviour.
+    const rowLines: string[][] = []
     const controller = this.controller
     for (let i = 0; i < fields.length; i++) {
       const field = fields[i]
+      if (field.heading === true) {
+        // A section break above every heading except a leading one, so
+        // sections read as blocks without re-drawing the table frame.
+        const parts: string[] = []
+        if (i > 0 && this.options.headingGap !== false) parts.push(fns.subtle(''))
+        parts.push(fns.accent(BOLD + rowMarker(false) + clipToWidth(field.key, wrap - MARKER_W) + RESET))
+        rowLines.push(parts)
+        continue
+      }
       const selected = i === controller.index
       const keyCell = padCell(field.key, widths[0])
       const rawValue = field.editable === false ? field.value : `✎ ${field.value}`
       const valueCell = padCell(clipToWidth(rawValue, widths[1]), widths[1])
       const line = clipToWidth(`${rowMarker(selected)}${keyCell}${TABLE_SEP}${valueCell}`, wrap)
-      lines.push(selected ? fns.accent(BOLD + line + RESET) : fns.muted(line))
+      rowLines.push([selected ? fns.accent(BOLD + line + RESET) : fns.muted(line)])
+    }
+
+    // Body budget: the table frame (top rule + header + mid rule + bottom
+    // rule) is always painted; the rows between them scroll as one window
+    // derived from the cursor, so the focused row is never clipped away.
+    const frameRows = 4
+    const budget = this.options.maxBodyRows
+    const body = rowLines.flat()
+    const visible = budget === undefined ? body.length : Math.max(1, budget - frameRows)
+    if (body.length > visible) {
+      // Absolute line index of the focused row's first line.
+      let focusLine = 0
+      for (let i = 0; i < controller.index; i++) focusLine += rowLines[i].length
+      let start = Math.max(0, Math.min(focusLine - Math.floor(visible / 2), body.length - visible))
+      // Do not start ON a heading's separator blank: a zero-width blank that
+      // opens the window wastes a row and detaches from its heading.
+      if (start > 0 && visibleWidth(body[start]) === 0 && start + visible <= body.length) start += 1
+      start = Math.max(0, Math.min(start, body.length - visible))
+      // Do not end ON a heading: its rows would be hidden below the cut.
+      const last = start + visible - 1
+      const isHeadingLine = (line: string): boolean =>
+        fields.some(field => field.heading === true && field.key === stripAnsiForMatch(line))
+      if (last < body.length - 1 && isHeadingLine(body[last]) && start > 0) start -= 1
+      this.bodyWindow = { start, end: start + visible, total: body.length }
+      lines.push(...body.slice(start, start + visible))
+    } else {
+      this.bodyWindow = undefined
+      lines.push(...body)
     }
     lines.push(fns.subtle(clipToWidth(tableRuleLine(widths, '┴'), wrap)))
 
@@ -636,7 +714,10 @@ export class FieldPanel implements Component {
       lines.push(fns.attention(clipToWidth(statusLine, wrap)))
     }
     lines.push('')
-    lines.push(fns.subtle(clipToWidth(footer ?? t('panel.footer.field'), wrap)))
+    const footerText = this.bodyWindow === undefined
+      ? footer ?? t('panel.footer.field')
+      : `${footer ?? t('panel.footer.field')}  (${this.bodyWindow.start + 1}–${this.bodyWindow.end}/${this.bodyWindow.total})`
+    lines.push(fns.subtle(clipToWidth(footerText, wrap)))
     return lines
   }
 

@@ -2123,6 +2123,9 @@ export function apply(ctx: Context, config: TuiSettings): void {
           ctx,
           tui: ui.tui,
           theme: ui.theme,
+          // The settings browser's overlay is capped at 80% (settings.ts);
+          // the standalone /orchestrator config panel uses 85%.
+          overlayPercent: 0.80,
           onExit,
           onError: message => renderer.renderNotice(message, 'error'),
         }),

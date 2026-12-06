@@ -201,6 +201,79 @@ test('FieldPanel render: FIELD │ VALUE header + rule + ✎ affordance', () => 
   )
 })
 
+test('FieldPanel: heading rows are structural — skipped by the cursor, drawn without a table cell', () => {
+  const fields = [
+    { key: 'Section A', value: '', heading: true },
+    { key: 'Enabled', value: 'on' },
+    { key: 'Section B', value: '', heading: true },
+    { key: 'Model', value: 'x' },
+  ]
+  const panel = new FieldPanel(theme, {
+    title: 'sections',
+    fields,
+    preselect: 0,
+    onEdit: () => {},
+    onCancel: () => {},
+  })
+  // preselect 0 is a heading -> snaps forward to the first selectable row.
+  assert.equal(panel.selectedIndex(), 1)
+  panel.handleInput('\x1b[A') // up
+  assert.equal(panel.selectedIndex(), 1, 'up from the first selectable row stays put')
+  panel.handleInput('\x1b[B') // down
+  assert.equal(panel.selectedIndex(), 3, 'down skips the second heading')
+
+  const rendered = panel.render(48).map(stripAnsi)
+  for (const line of rendered) assert.ok(!line.includes('✎ Section'), 'a heading never gets the ✎ affordance')
+  const headingA = rendered.find(line => line.includes('Section A'))
+  const headingB = rendered.find(line => line.includes('Section B'))
+  assert.ok(headingA !== undefined && headingB !== undefined, 'both headings render')
+  assert.ok(!headingA.includes('│'), 'a heading draws no column separator')
+  assert.ok(!headingB.includes('│'), 'a heading draws no column separator')
+
+  // A long heading must not widen the key column: the field rows align with a
+  // panel that has no headings at all.
+  const plain = new FieldPanel(theme, {
+    title: 'plain',
+    fields: [
+      { key: 'Enabled', value: 'on' },
+      { key: 'Model', value: 'x' },
+    ],
+    onEdit: () => {},
+    onCancel: () => {},
+  })
+  const fieldRow = line => line.includes('Enabled') || line.includes('Model')
+  const withHeadings = panel.render(48).map(stripAnsi).filter(fieldRow)
+  const withoutHeadings = plain.render(48).map(stripAnsi).filter(fieldRow)
+  assert.equal(withHeadings.length, 2)
+  assert.deepEqual(
+    withHeadings.map(line => line.indexOf('│')),
+    withoutHeadings.map(line => line.indexOf('│')),
+    'the key column width ignores heading keys',
+  )
+})
+
+test('FieldPanel: maxBodyRows caps the table body and keeps the focused row visible', () => {
+  const fields = Array.from({ length: 20 }, (_, i) => ({ key: `f${i}`, value: `v${i}` }))
+  const options = {
+    title: 'capped',
+    fields,
+    onEdit: () => {},
+    onCancel: () => {},
+  }
+  const unbounded = new FieldPanel(theme, options).render(60)
+  assert.equal(unbounded.length, 1 + 4 + 20 + 2, 'without the cap every row renders')
+
+  for (const index of [0, 10, 19]) {
+    const panel = new FieldPanel(theme, { ...options, preselect: index, maxBodyRows: 10 })
+    const lines = panel.render(60).map(stripAnsi)
+    // title + top rule + header + mid rule + ≤ (10-4) body lines + bottom rule + blank + footer
+    assert.ok(lines.length <= 1 + 4 + 6 + 1 + 2, `bounded at index ${index}: ${lines.length}`)
+    const focus = lines.find(line => line.includes('▸'))
+    assert.ok(focus !== undefined, `focused row present at index ${index}`)
+    assert.ok(focus.includes(`f${index}`), `focused row is f${index}, got ${focus.trim()}`)
+  }
+})
+
 test('ListController: navigation clamps at both ends', () => {
   const c = new ListController(() => 3)
   c.up()

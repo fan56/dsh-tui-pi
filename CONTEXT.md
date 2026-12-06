@@ -76,9 +76,27 @@ live in ARCHITECTURE.md / HANDOFF.md.
   (the free-text input row appended after every question's option list;
   shows `✎ <text>` once a custom answer was written into it)
 - **Review phase**: 多问题（≥2）提交前的复核页——逐题列出当前答案、可就地
-  改答，Submit answers 行才真正提交
+  改答，Submit answers 行才真正提交。仅指 ask-user 复核页，与决策层的
+  review call site 无关
   (the pre-submit page for multi-question overlays — every answer listed,
-  each row editable in place; only the Submit answers row commits)
+  each row editable in place; only the Submit answers row commits. This means
+  the ask-user page only — unrelated to the decision layer's review call site)
+- **Decision layer**: 决策模型层——Jev / Gemini Decisions 在循环的关键点
+  （输入分类、审核预筛、goal 判定）给出有类型的快速判断，失败即回退原有路径。
+  全局配置，每处调用点独立开关且默认全关；TUI 只在 `/orchestrator config`
+  里配置它，不做埋点统计
+  (the decision-model layer: Jev / Gemini Decisions answer typed, bounded
+  questions at key points in the loop (input classification, review
+  screening, goal judgement), falling back to the existing path on any
+  failure. Global configuration, one switch per call site, all default off;
+  the TUI only configures it, in `/orchestrator config` — no telemetry
+  statistics)
+- **Call site**: 决策层的一个调用点——classify（用户这轮是什么）、review
+  （executor 报告预筛）、goal（是否该开 session goal）。各自独立开关，
+  可以只开一个来观察效果
+  (one call site of the decision layer — classify (what this turn is),
+  review (pre-screen the executor's report), goal (whether a session goal is
+  warranted). Each has its own switch so one can be evaluated alone)
 - **Double-Esc decline**: 200ms 窗口内连按两次 Esc 拒答——返回全题 declined
   信封；overlay 被外部关闭（主题切换 / `/reload` / abort）同样按拒答结算
   (two Esc presses within 200 ms decline the overlay — every question gets
