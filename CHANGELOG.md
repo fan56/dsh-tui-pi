@@ -4,6 +4,16 @@ All notable changes to dsh-tui-pi are documented here, grouped by release.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/);
 this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.41.0] - 2026-12-06
+
+### Added
+- **Per-agent enable/disable toggles & built-in external `agy` management in `/agents`** (`src/agents.ts`):
+  - Added a `STATE` column (`● on` / `○ off` / `—`) and dimmed disabled rows in the `/agents` table; `Space` and `e` toggle agents in place (both table and fields windows) via host `dsh-subagent-registry` volatile settings (`settings.mutate`), leaving user `.md` files untouched.
+  - Surfaced the built-in external ACP agent (`agy [ext]` / `agy [外部]`) whenever `dsh-subagent-registry` is active and not shadowed by a user `agy.md` (valid or broken). Even with zero local `.md` files, `/agents` opens the table with `agy [ext]` (`l` still opens limits).
+  - External `agy` fields window edits `enabled` (atomically syncing `agyEnabled` and `disabledAgents`), `model` (`AGY_MODEL_FAMILIES` picker + default), `thinking` (`low`/`medium`/`high`/`xhigh` + default), and `background` (`d`/`b`/Enter), without `deep` or prompt body viewer.
+  - `SettingsConflictError` re-reads the latest descriptor to merge concurrent changes and retries once; unavailable, read-only, or host-refused configurations surface errors verbatim and degrade cleanly.
+- **Four-locale i18n coverage** (`locales/{en,zh-CN,ja,ko}.json`) and permanent unit/interactive panel test coverage (`test/agents.test.mjs`).
+
 ## [2.40.1] - 2026-12-01
 
 ### Added
