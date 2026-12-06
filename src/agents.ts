@@ -1,20 +1,24 @@
 /**
- * `/agents` — manage agent definition markdown files (the dsh terminal
- * counterpart of pi's fun-agent `/fun-agent-cfg` and zcode's subagents page).
+ * `/agents` — manage agent definition markdown files and host registry toggles
+ * (the dsh terminal counterpart of pi's fun-agent `/fun-agent-cfg` and zcode's
+ * subagents page).
  *
  * Two layers, both built on the select-panel framework (src/panels.ts):
  *
- *   1. agent table (TablePanel) — one row per agent, four columns
- *      (name | model | deep | description), ↑↓/PgUp/PgDn navigate, Enter
- *      opens the agent.
- *   2. agent fields window (FieldPanel) — title (display name + id), the
- *      full description, and the editable field rows model / thinking /
- *      deep. Enter edits the selected row (or m/t/d shortcuts), v opens the
- *      full system-prompt body (ViewerPanel), Esc returns to the table.
+ *   1. agent table (TablePanel) — one row per agent (markdown files plus the
+ *      built-in external `agy` entry when exposed by `dsh-subagent-registry`
+ *      and not shadowed by a user `agy.md`), five columns
+ *      (state | name | model | deep | description), ↑↓/PgUp/PgDn navigate,
+ *      Space/e toggle enabled state via host `dsh-subagent-registry` settings,
+ *      Enter opens the agent.
+ *   2. agent fields window (FieldPanel) — for markdown agents: title,
+ *      description, editable enabled / model / thinking / deep rows, v opens
+ *      the system prompt body; for external `agy`: editable enabled / model /
+ *      thinking / background rows (no deep or body), Esc returns to table.
  *   3. subagent-limits panel (FieldPanel, `l` from the table) — the live
  *      `maxAgents` / `maxRounds` caps, editable and written straight to the
- *      `dsh-tui` settings namespace. Also the initial view when no agent
- *      files exist yet, so the caps stay configurable before any agent.
+ *      `dsh-tui` settings namespace. Also the initial view when neither agent
+ *      files nor external `agy` exist yet.
  *
  * Edits go through the workspace-scoped path: when this directory tree is
  * pinned to an existing profile, model/think edits land in that profile's
@@ -24,10 +28,18 @@
  * values (frontmatter baseline ⊕ pinned-profile overrides — what a spawned
  * agent actually gets), so an edit never looks like a no-op.
  * `deep` stays a frontmatter-only key (profiles have no deep override).
+ * Enable/disable and external `agy` settings always persist through the host
+ * `dsh-subagent-registry` settings namespace so `.md` files stay untouched.
  */
 
+import { basename } from 'node:path'
 import type { Context } from '@deepseek-ai/cordis'
 import type { LlmReasoningEffortInfo, ReasoningEffortId } from '@deepseek-ai/dsh-llm'
+import {
+  SettingsConflictError,
+  type SettingsForms,
+  type SettingsPathOp,
+} from '@deepseek-ai/dsh-settings'
 import {
   getKeybindings,
   type Component,
@@ -118,39 +130,298 @@ function parseLimitInput(text: string): ParseOutcome {
   return { kind: 'value', value: Number(trimmed) }
 }
 
-/** The four agent-table columns under the auto layout: NAME/MODEL/DEEP fit
+/** Host settings namespace owned by `@aiwayds/dsh-subagent-registry`. */
+export const SUBAGENT_REGISTRY_NS = 'dsh-subagent-registry'
+
+/** Agent id of the built-in external ACP agent exposed by the registry. */
+export const AGY_AGENT_NAME = 'agy'
+
+/** Known `agy` model families offered by the built-in ACP integration. */
+export const AGY_MODEL_FAMILIES: readonly string[] = [
+  'gemini-4-neon',
+  'gemini-4-carbon',
+  'gemini-4-argon',
+  'gemini-4-hydrogen',
+  'gemini-pro-orchestrator-neon',
+  'gemini-pro-orchestrator',
+  'gemini-pro-orchestrator-argon',
+  'gemini-3.8-flash',
+  'claude-opus-5-5',
+  'claude-sonnet-5-5',
+  'gpt-oss-120b-medium',
+]
+
+/** Supported reasoning/thinking tiers for external `agy`. */
+export const AGY_THINKING_VALUES = ['low', 'medium', 'high', 'xhigh'] as const
+
+/** Snapshot of host `dsh-subagent-registry` settings for the `/agents` UI. */
+export interface SubagentRegistryState {
+  available: boolean
+  writable: boolean
+  revision: number | undefined
+  disabledAgents: string[]
+  agyEnabled: boolean
+  agyModel: string
+  agyThinking: string
+  agyBackground: boolean
+}
+
+/** Result of mutating `dsh-subagent-registry` settings. */
+export type RegistryMutateResult =
+  | { ok: true; state: SubagentRegistryState }
+  | { ok: false; error: string }
+
+function normalizeStringList(raw: unknown): string[] {
+  if (!Array.isArray(raw)) return []
+  const seen = new Set<string>()
+  const out: string[] = []
+  for (const item of raw) {
+    if (typeof item !== 'string') continue
+    const trimmed = item.trim()
+    if (trimmed === '' || seen.has(trimmed)) continue
+    seen.add(trimmed)
+    out.push(trimmed)
+  }
+  return out
+}
+
+function isSettingsConflict(error: unknown): boolean {
+  return error instanceof SettingsConflictError
+    || (error instanceof Error && error.name === 'SettingsConflictError')
+}
+
+/**
+ * Read the host `dsh-subagent-registry` settings slice defensively. Missing
+ * service or namespace degrades to `available: false` (never throws).
+ */
+export function readSubagentRegistryState(ctx: Context): SubagentRegistryState {
+  const settings = ctx.get('settings') as SettingsForms | undefined
+  const descriptor = settings?.describe().find(d => d.ns === SUBAGENT_REGISTRY_NS)
+  if (settings === undefined || descriptor === undefined) {
+    return {
+      available: false,
+      writable: false,
+      revision: undefined,
+      disabledAgents: [],
+      agyEnabled: false,
+      agyModel: '',
+      agyThinking: '',
+      agyBackground: true,
+    }
+  }
+  const v = descriptor.value !== null && typeof descriptor.value === 'object'
+    ? descriptor.value as Record<string, unknown>
+    : {}
+  const rawThinking = typeof v.agyThinking === 'string' ? v.agyThinking.trim() : ''
+  const agyThinking = (AGY_THINKING_VALUES as readonly string[]).includes(rawThinking) ? rawThinking : ''
+  return {
+    available: true,
+    writable: settings.writable !== false,
+    revision: descriptor.revision,
+    disabledAgents: normalizeStringList(v.disabledAgents),
+    agyEnabled: typeof v.agyEnabled === 'boolean' ? v.agyEnabled : false,
+    agyModel: typeof v.agyModel === 'string' ? v.agyModel.trim() : '',
+    agyThinking,
+    agyBackground: typeof v.agyBackground === 'boolean' ? v.agyBackground : true,
+  }
+}
+
+/**
+ * Pure transition for the `disabledAgents` list when toggling `name` to
+ * `enabled`, preserving existing order cleanly.
+ */
+export function computeDisabledAgents(
+  current: readonly string[],
+  name: string,
+  enabled: boolean,
+): string[] {
+  if (enabled) return current.filter(entry => entry !== name)
+  return current.includes(name) ? [...current] : [...current, name]
+}
+
+/**
+ * Mutate host `dsh-subagent-registry` settings with optimistic-concurrency
+ * retry: on `SettingsConflictError`, re-reads `describe()` and rebuilds ops so
+ * concurrent updates to other entries (like `disabledAgents`) are merged.
+ */
+export async function mutateSubagentRegistry(
+  ctx: Context,
+  buildOps: (state: SubagentRegistryState) => SettingsPathOp[],
+): Promise<RegistryMutateResult> {
+  const settings = ctx.get('settings') as SettingsForms | undefined
+  const initial = readSubagentRegistryState(ctx)
+  if (!initial.available || settings === undefined) {
+    return { ok: false, error: t('agentsmg.error.registryUnavailable') }
+  }
+  if (!initial.writable) {
+    return { ok: false, error: t('agentsmg.error.registryReadOnly') }
+  }
+  for (let attempt = 0; ; attempt++) {
+    const current = readSubagentRegistryState(ctx)
+    if (!current.available) {
+      return { ok: false, error: t('agentsmg.error.registryUnavailable') }
+    }
+    const ops = buildOps(current)
+    if (ops.length === 0) return { ok: true, state: current }
+    try {
+      await settings.mutate(SUBAGENT_REGISTRY_NS, ops, current.revision)
+      return { ok: true, state: readSubagentRegistryState(ctx) }
+    } catch (error) {
+      if (isSettingsConflict(error)) {
+        if (attempt === 0) continue
+        return { ok: false, error: t('agentsmg.error.conflict') }
+      }
+      return { ok: false, error: error instanceof Error ? error.message : String(error) }
+    }
+  }
+}
+
+/**
+ * Toggle an agent enabled/disabled in `dsh-subagent-registry`. For external
+ * `agy`, syncs both `agyEnabled` and `disabledAgents` atomically.
+ */
+export async function setAgentEnabled(
+  ctx: Context,
+  name: string,
+  enabled: boolean,
+  externalAgy = false,
+): Promise<RegistryMutateResult> {
+  return mutateSubagentRegistry(ctx, state => {
+    if (externalAgy) {
+      return [
+        { op: 'set', path: ['agyEnabled'], value: enabled },
+        { op: 'set', path: ['disabledAgents'], value: computeDisabledAgents(state.disabledAgents, AGY_AGENT_NAME, enabled) },
+      ]
+    }
+    return [
+      { op: 'set', path: ['disabledAgents'], value: computeDisabledAgents(state.disabledAgents, name, enabled) },
+    ]
+  })
+}
+
+/** Persist external `agy` model family (`''` clears to agy default). */
+export async function setAgyModel(ctx: Context, model: string): Promise<RegistryMutateResult> {
+  return mutateSubagentRegistry(ctx, () => [{ op: 'set', path: ['agyModel'], value: model }])
+}
+
+/** Persist external `agy` thinking tier (`''` clears to default). */
+export async function setAgyThinking(ctx: Context, thinking: string): Promise<RegistryMutateResult> {
+  return mutateSubagentRegistry(ctx, () => [{ op: 'set', path: ['agyThinking'], value: thinking }])
+}
+
+/** Persist external `agy` background execution flag. */
+export async function setAgyBackground(ctx: Context, background: boolean): Promise<RegistryMutateResult> {
+  return mutateSubagentRegistry(ctx, () => [{ op: 'set', path: ['agyBackground'], value: background }])
+}
+
+/** Unified `/agents` table row: markdown file or built-in external `agy`. */
+type AgentListItem =
+  | { kind: 'file'; file: AgentFile }
+  | { kind: 'external-agy' }
+
+interface PickerOption {
+  value: string
+  label: string
+  description: string
+}
+
+/** The five agent-table columns under the auto layout: STATE/NAME/MODEL/DEEP fit
  *  the loaded agents (capped), DESCRIPTION runs to the right edge. The
  *  model cell shows the COMPOSED value (frontmatter ⊕ pinned profile). */
 function agentColumns(
-  agents: readonly AgentFile[],
-  cell: (agent: AgentFile, key: string) => string,
+  items: readonly AgentListItem[],
+  cell: (item: AgentListItem, key: string) => string,
 ): readonly TableColumn[] {
   return autoColumns(
     [
-      { key: 'name', title: t('agentsmg.col.name'), cap: 16 },
+      { key: 'state', title: t('agentsmg.col.state'), cap: 10 },
+      { key: 'name', title: t('agentsmg.col.name'), cap: 18 },
       { key: 'model', title: t('agentsmg.col.model'), cap: 30 },
       { key: 'deep', title: t('agentsmg.col.deep'), align: 'right' as const },
       { key: 'description', title: t('agentsmg.col.description') },
     ],
-    agents,
+    items,
     cell,
   )
+}
+
+function itemName(item: AgentListItem): string {
+  return item.kind === 'file' ? item.file.meta.name : AGY_AGENT_NAME
+}
+
+function itemEnabled(item: AgentListItem, registry: SubagentRegistryState): boolean | undefined {
+  if (!registry.available) return undefined
+  if (item.kind === 'external-agy') {
+    return registry.agyEnabled && !registry.disabledAgents.includes(AGY_AGENT_NAME)
+  }
+  return !registry.disabledAgents.includes(item.file.meta.name)
+}
+
+function formatEnabledState(enabled: boolean | undefined): string {
+  if (enabled === undefined) return '—'
+  return enabled ? t('agentsmg.state.on') : t('agentsmg.state.off')
 }
 
 /** Cell text for one agent table row, model column COMPOSED (baseline ⊕
  *  pinned-profile overrides — what a spawned agent actually gets). */
 function agentCellFor(
   effective: ReadonlyMap<string, AgentRuntimeValues>,
-): (agent: AgentFile, column: { key: string }) => string {
-  return (agent, column) => {
-    const meta = agent.meta
+  registry: SubagentRegistryState,
+): (item: AgentListItem, column: { key: string }) => string {
+  return (item, column) => {
+    if (item.kind === 'external-agy') {
+      switch (column.key) {
+        case 'state': return formatEnabledState(itemEnabled(item, registry))
+        case 'name': return t('agentsmg.externalName', { name: AGY_AGENT_NAME })
+        case 'model': return registry.agyModel !== '' ? registry.agyModel : t('agentsmg.agyDefault')
+        case 'deep': return '—'
+        default: return t('agentsmg.agyDescription')
+      }
+    }
+    const meta = item.file.meta
     switch (column.key) {
+      case 'state': return formatEnabledState(itemEnabled(item, registry))
       case 'name': return meta.displayName ?? meta.name
       case 'model': return effective.get(meta.name)?.model ?? t('agentsmg.inherit')
       case 'deep': return String(meta.deep)
       default: return meta.description ?? ''
     }
   }
+}
+
+/** Shared single-stage TablePanel picker used by external `agy` model/thinking fields. */
+function pickAgyOption(
+  theme: TuiTheme,
+  host: PanelHost,
+  title: string,
+  colHeader: string,
+  options: readonly PickerOption[],
+  currentValue: string,
+): Promise<PickerOption | undefined> {
+  return new Promise(resolve => {
+    let settled = false
+    const settleOnce = (picked: PickerOption | undefined): void => {
+      if (settled) return
+      settled = true
+      resolve(picked)
+    }
+    const idx = options.findIndex(opt => opt.value === currentValue)
+    const list = new TablePanel(theme, {
+      title,
+      columns: autoColumns(
+        [{ key: 'label', title: colHeader, cap: 34 }, { key: 'description', title: t('agentsmg.col.description') }],
+        options,
+        (opt, key) => (key === 'description' ? opt.description : opt.label),
+      ),
+      rows: options,
+      renderCell: (opt, column) => (column.key === 'description' ? opt.description : opt.label),
+      preselect: idx >= 0 ? idx : 0,
+      onSelect: opt => settleOnce(opt),
+      onCancel: () => settleOnce(undefined),
+    })
+    const opened = host.open(list)
+    if (opened === undefined) settleOnce(undefined)
+  })
 }
 
 /** The colored-dot title line of the fields window. */
@@ -285,10 +556,22 @@ export async function openAgentManager(
   }
   refreshEffective()
 
+  let registry = readSubagentRegistryState(ctx)
+  // Any user-owned `agy.md` (valid OR broken) shadows the built-in external `agy` row.
+  const hasUserAgyFile =
+    agents.some(agent => agent.meta.name === AGY_AGENT_NAME) ||
+    broken.some(entry => basename(entry.path, '.md') === AGY_AGENT_NAME)
+  const items: AgentListItem[] = [
+    ...agents.map((file): AgentListItem => ({ kind: 'file', file })),
+    ...(registry.available && !hasUserAgyFile ? [{ kind: 'external-agy' as const }] : []),
+  ]
+
   const changed: string[] = []
+  let tableStatus: string | undefined
   let detailStatus: string | undefined
   let limitsStatus: string | undefined
   let pendingPreselect = preselect
+  let toggling = false
   /** Settles the manager promise (assigned inside the executor below). */
   let settle: ((value: string | undefined) => void) | undefined
   /** The fields-window overlay handle (for effort-stage afterShow). */
@@ -302,27 +585,68 @@ export async function openAgentManager(
   return new Promise(resolve => {
     settle = resolve
 
-    const showTable = (): void => {
-      const preselectIndex = pendingPreselect === undefined
-        ? undefined
-        : agents.findIndex(agent => agent.meta.name === pendingPreselect)
+    const recordChanged = (name: string): void => {
+      if (!changed.includes(name)) changed.push(name)
+    }
+
+    const showTable = (focusName?: string): void => {
+      registry = readSubagentRegistryState(ctx)
+      const targetName = focusName ?? pendingPreselect
       pendingPreselect = undefined
-      const table = new TablePanel(theme, {
+      const preselectIndex = targetName === undefined
+        ? undefined
+        : items.findIndex(item => itemName(item) === targetName)
+      const renderCell = agentCellFor(effective, registry)
+      const table: TablePanel<AgentListItem> = new TablePanel(theme, {
         title: t('agentsmg.title'),
-        columns: agentColumns(agents, (agent, key) => agentCellFor(effective)(agent, { key })),
-        rows: agents,
-        renderCell: agentCellFor(effective),
+        columns: agentColumns(items, (item, key) => renderCell(item, { key })),
+        rows: items,
+        renderCell,
         preselect: preselectIndex !== undefined && preselectIndex >= 0 ? preselectIndex : undefined,
+        dimRow: item => itemEnabled(item, registry) === false,
+        status: () => tableStatus,
         footer: t('agentsmg.tableFooter'),
         // Defensive: an empty table (never shown, but guards the round-trip)
         // must not hand `undefined` to showFields.
-        onSelect: agent => {
-          if (agent !== undefined) showFields(agent)
+        onSelect: item => {
+          if (item === undefined) return
+          detailStatus = undefined
+          if (item.kind === 'external-agy') showAgyFields()
+          else showFields(item.file)
         },
         onCancel: () => closeManager(),
-        shortcuts: { l: showLimits },
+        shortcuts: {
+          ' ': () => void toggleTableRow(table.selectedRow()),
+          e: () => void toggleTableRow(table.selectedRow()),
+          l: showLimits,
+        },
       })
       host.open(table)
+    }
+
+    const toggleTableRow = async (item: AgentListItem | undefined): Promise<void> => {
+      if (item === undefined || toggling) return
+      const name = itemName(item)
+      const nextEnabled = !(itemEnabled(item, registry) ?? false)
+      toggling = true
+      let result: RegistryMutateResult
+      try {
+        result = await setAgentEnabled(ctx, name, nextEnabled, item.kind === 'external-agy')
+      } finally {
+        toggling = false
+      }
+      if (!result.ok) {
+        tableStatus = `✘ ${result.error}`
+        showTable(name)
+        return
+      }
+      registry = result.state
+      recordChanged(name)
+      tableStatus = t('agentsmg.savedEnabled', {
+        name,
+        state: nextEnabled ? t('agentsmg.state.on') : t('agentsmg.state.off'),
+      })
+      showTable(name)
     }
 
     const closeManager = (): void => {
@@ -340,9 +664,14 @@ export async function openAgentManager(
       }
     }
 
-    const showFields = (agent: AgentFile): void => {
+    const showFields = (agent: AgentFile, preselectField?: number): void => {
+      registry = readSubagentRegistryState(ctx)
       const meta = agent.meta
       const eff = effective.get(meta.name)
+      const enabled = registry.available ? !registry.disabledAgents.includes(meta.name) : undefined
+      const enabledValue = enabled === undefined
+        ? t('agentsmg.state.unavailable')
+        : enabled ? t('agentsmg.state.on') : t('agentsmg.state.off')
       const content = (meta.description ?? t('agentsmg.noDescription')).split('\n')
       content.push(
         editTarget.kind === 'profile'
@@ -350,28 +679,218 @@ export async function openAgentManager(
           : t('agentsmg.target.frontmatter'),
       )
       const fields = [
+        { key: 'enabled', value: enabledValue, editable: registry.available && registry.writable },
         { key: 'model', value: eff?.model ?? t('agentsmg.inheritDefault'), editable: true },
         { key: 'thinking', value: eff?.thinking ?? t('agentsmg.inherit'), editable: true },
         { key: 'deep', value: String(meta.deep), editable: true },
       ]
+      const toggleFileEnabled = async (): Promise<void> => {
+        if (toggling) return
+        const nextEnabled = !(enabled ?? false)
+        toggling = true
+        let result: RegistryMutateResult
+        try {
+          result = await setAgentEnabled(ctx, meta.name, nextEnabled, false)
+        } finally {
+          toggling = false
+        }
+        if (!result.ok) {
+          detailStatus = `✘ ${result.error}`
+          showFields(agent, 0)
+          return
+        }
+        registry = result.state
+        recordChanged(meta.name)
+        detailStatus = t('agentsmg.savedEnabled', {
+          name: meta.name,
+          state: nextEnabled ? t('agentsmg.state.on') : t('agentsmg.state.off'),
+        })
+        showFields(agent, 0)
+      }
       const view = new FieldPanel(theme, {
         title: agentTitle(theme, meta),
         content,
         fields,
+        preselect: preselectField,
         status: () => detailStatus,
         footer: t('agentsmg.fieldsFooter'),
         shortcuts: {
+          ' ': () => void toggleFileEnabled(),
+          e: () => void toggleFileEnabled(),
           m: () => void changeModel(agent),
           t: () => void changeThinking(agent),
           d: () => showDeepEditor(agent),
           v: () => showBody(agent),
         },
         onEdit: index => {
-          if (index === 0) void changeModel(agent)
-          else if (index === 1) void changeThinking(agent)
+          if (index === 0) void toggleFileEnabled()
+          else if (index === 1) void changeModel(agent)
+          else if (index === 2) void changeThinking(agent)
           else showDeepEditor(agent)
         },
-        onCancel: () => showTable(),
+        onCancel: () => showTable(meta.name),
+      })
+      fieldsHandle = host.open(view)
+    }
+
+    const showAgyFields = (preselectField?: number): void => {
+      registry = readSubagentRegistryState(ctx)
+      const agyEnabled = registry.agyEnabled && !registry.disabledAgents.includes(AGY_AGENT_NAME)
+      const content = [
+        t('agentsmg.agyDescription'),
+        t('agentsmg.agyTarget'),
+        ...(!registry.writable ? [t('agentsmg.error.registryReadOnly')] : []),
+      ]
+      const fields = [
+        { key: 'enabled', value: agyEnabled ? t('agentsmg.state.on') : t('agentsmg.state.off'), editable: registry.writable },
+        { key: 'model', value: registry.agyModel !== '' ? registry.agyModel : t('agentsmg.agyDefault'), editable: registry.writable },
+        { key: 'thinking', value: registry.agyThinking !== '' ? registry.agyThinking : t('agentsmg.defaultOption'), editable: registry.writable },
+        { key: 'background', value: registry.agyBackground ? t('agentsmg.on') : t('agentsmg.off'), editable: registry.writable },
+      ]
+      const toggleAgyEnabled = async (): Promise<void> => {
+        if (toggling) return
+        const nextEnabled = !agyEnabled
+        toggling = true
+        let result: RegistryMutateResult
+        try {
+          result = await setAgentEnabled(ctx, AGY_AGENT_NAME, nextEnabled, true)
+        } finally {
+          toggling = false
+        }
+        if (!result.ok) {
+          detailStatus = `✘ ${result.error}`
+          showAgyFields(0)
+          return
+        }
+        registry = result.state
+        recordChanged(AGY_AGENT_NAME)
+        detailStatus = t('agentsmg.savedEnabled', {
+          name: AGY_AGENT_NAME,
+          state: nextEnabled ? t('agentsmg.state.on') : t('agentsmg.state.off'),
+        })
+        showAgyFields(0)
+      }
+      const changeAgyModel = async (): Promise<void> => {
+        if (!registry.writable) {
+          detailStatus = `✘ ${t('agentsmg.error.registryReadOnly')}`
+          showAgyFields(1)
+          return
+        }
+        const options: PickerOption[] = [
+          { value: '', label: t('agentsmg.agyDefault'), description: t('agentsmg.agyModel.defaultDesc') },
+          ...AGY_MODEL_FAMILIES.map(family => ({
+            value: family,
+            label: family,
+            description: t('agentsmg.agyModel.familyDesc'),
+          })),
+        ]
+        if (registry.agyModel !== '' && !AGY_MODEL_FAMILIES.includes(registry.agyModel)) {
+          options.push({
+            value: registry.agyModel,
+            label: registry.agyModel,
+            description: t('agentsmg.agyModel.familyDesc'),
+          })
+        }
+        const picked = await pickAgyOption(
+          theme, host, t('agentsmg.agyModel.title'), t('agentsmg.picker.colModel'), options, registry.agyModel,
+        )
+        if (picked === undefined) {
+          showAgyFields(1)
+          return
+        }
+        const result = await setAgyModel(ctx, picked.value)
+        if (!result.ok) {
+          detailStatus = `✘ ${result.error}`
+          showAgyFields(1)
+          return
+        }
+        registry = result.state
+        recordChanged(AGY_AGENT_NAME)
+        detailStatus = t('agentsmg.savedModel', {
+          name: AGY_AGENT_NAME,
+          model: picked.value !== '' ? picked.value : t('agentsmg.agyDefault'),
+          think: '',
+          scope: '',
+        })
+        showAgyFields(1)
+      }
+      const changeAgyThinking = async (): Promise<void> => {
+        if (!registry.writable) {
+          detailStatus = `✘ ${t('agentsmg.error.registryReadOnly')}`
+          showAgyFields(2)
+          return
+        }
+        const options: PickerOption[] = [
+          { value: '', label: t('agentsmg.defaultOption'), description: t('agentsmg.agyThinking.defaultDesc') },
+          ...AGY_THINKING_VALUES.map(id => ({ value: id, label: id, description: '' })),
+        ]
+        const picked = await pickAgyOption(
+          theme, host, t('agentsmg.agyThinking.title'), t('sel.col.effort'), options, registry.agyThinking,
+        )
+        if (picked === undefined) {
+          showAgyFields(2)
+          return
+        }
+        const result = await setAgyThinking(ctx, picked.value)
+        if (!result.ok) {
+          detailStatus = `✘ ${result.error}`
+          showAgyFields(2)
+          return
+        }
+        registry = result.state
+        recordChanged(AGY_AGENT_NAME)
+        detailStatus = t('agentsmg.savedThink', {
+          name: AGY_AGENT_NAME,
+          effort: picked.value !== '' ? picked.value : t('agentsmg.defaultOption'),
+          scope: '',
+        })
+        showAgyFields(2)
+      }
+      const toggleAgyBackground = async (): Promise<void> => {
+        if (toggling) return
+        const nextBg = !registry.agyBackground
+        toggling = true
+        let result: RegistryMutateResult
+        try {
+          result = await setAgyBackground(ctx, nextBg)
+        } finally {
+          toggling = false
+        }
+        if (!result.ok) {
+          detailStatus = `✘ ${result.error}`
+          showAgyFields(3)
+          return
+        }
+        registry = result.state
+        recordChanged(AGY_AGENT_NAME)
+        detailStatus = t('agentsmg.savedBackground', {
+          name: AGY_AGENT_NAME,
+          value: nextBg ? t('agentsmg.on') : t('agentsmg.off'),
+        })
+        showAgyFields(3)
+      }
+      const view = new FieldPanel(theme, {
+        title: ansiFg(theme.palette.accent) + BOLD + t('agentsmg.externalName', { name: AGY_AGENT_NAME }) + RESET,
+        content,
+        fields,
+        preselect: preselectField,
+        status: () => detailStatus,
+        footer: t('agentsmg.agyFieldsFooter'),
+        shortcuts: {
+          ' ': () => void toggleAgyEnabled(),
+          e: () => void toggleAgyEnabled(),
+          m: () => void changeAgyModel(),
+          t: () => void changeAgyThinking(),
+          d: () => void toggleAgyBackground(),
+          b: () => void toggleAgyBackground(),
+        },
+        onEdit: index => {
+          if (index === 0) void toggleAgyEnabled()
+          else if (index === 1) void changeAgyModel()
+          else if (index === 2) void changeAgyThinking()
+          else void toggleAgyBackground()
+        },
+        onCancel: () => showTable(AGY_AGENT_NAME),
       })
       fieldsHandle = host.open(view)
     }
@@ -567,9 +1086,9 @@ export async function openAgentManager(
           }
           else editLimit(index === 0 ? 'maxAgents' : index === 1 ? 'maxRounds' : 'maxRoundsGrace')
         },
-        // With no agent files the table has nothing to go back to — Esc then
-        // closes the whole manager (mirroring the old empty-directory reply).
-        onCancel: () => (agents.length === 0 ? closeManager() : showTable()),
+        // With neither markdown agents nor external `agy` the table is empty
+        // — Esc then closes the whole manager.
+        onCancel: () => (items.length === 0 ? closeManager() : showTable()),
       })
       host.open(panel)
     }
@@ -643,9 +1162,9 @@ export async function openAgentManager(
       showLimits()
     }
 
-    // No agent files? The manager still opens — straight into the limits
-    // panel, so maxAgents/maxRounds stay configurable before any agent exists.
-    if (agents.length === 0) showLimits()
+    // Neither markdown agents nor external `agy`? Open straight into limits
+    // so maxAgents/maxRounds stay configurable before any agent exists.
+    if (items.length === 0) showLimits()
     else showTable()
   })
 }
