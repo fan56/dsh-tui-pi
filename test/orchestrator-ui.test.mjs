@@ -239,3 +239,366 @@ test('LiveWidgets: setOrchestratorActive hides native TodosPanel while orchestra
   widgets.setOrchestratorActive(false)
   assert.match(todosDoc.render(80).map(stripAnsi).join('\n'), /Write code/)
 })
+
+// --------------------------------------------------------- catalog display name (2.42.0) --
+
+test('dock shows catalog display name, falls back to raw id when getter is empty', () => {
+  const fold = new OrchestratorStateFold()
+  fold.apply({
+    seq: 1,
+    time: 1000,
+    type: ORCHESTRATOR_ROLE_RECORD,
+    ignorable: true,
+    data: {
+      role: 'planner',
+      reason: 'activate',
+      plan: null,
+      notes: null,
+      reviewRound: 0,
+      prev: null,
+      selection: { provider: 'zai', model: 'glm-5.3-flash', reasoningEffort: 'high' },
+    },
+  })
+  const state = fold.getState()
+  const named = formatOrchestratorDockPlain(state, true, 118, 0, 'GLM-5.3-Flash')
+  assert.match(named, /GLM-5.3-Flash/)
+  assert.doesNotMatch(named, /glm-5\.3-flash/)
+  assert.match(named, /high/)
+
+  const unnamed = formatOrchestratorDockPlain(state, true, 118, 0, '')
+  assert.match(unnamed, /glm-5\.3-flash/)
+  assert.doesNotMatch(unnamed, /GLM-5\.3-Flash/)
+
+  // The component form (4th ctor arg) agrees with the plain layout.
+  const dock = new OrchestratorDock(() => lightTheme, () => state, () => true, () => 'GLM-5.3-Flash')
+  const rendered = stripAnsi(dock.render(120)[0])
+  assert.match(rendered, /GLM-5.3-Flash/)
+  assert.doesNotMatch(rendered, /glm-5\.3-flash/)
+})
+
+test('phase & final card headers show catalog display name; missing route falls back to frozen model', () => {
+  const fold = new OrchestratorStateFold()
+  fold.apply({
+    seq: 10,
+    time: 1_700_000_000_000,
+    type: ORCHESTRATOR_ROLE_RECORD,
+    ignorable: true,
+    data: {
+      role: 'planner',
+      reason: 'user',
+      plan: null,
+      notes: null,
+      reviewRound: 0,
+      prev: null,
+      selection: { provider: 'zai', model: 'glm-5.4', reasoningEffort: 'max' },
+    },
+  })
+  const sealed = fold.apply({
+    seq: 11,
+    time: 1_700_000_001_000,
+    type: ORCHESTRATOR_PHASE_RECORD,
+    ignorable: true,
+    data: { openSeq: 10, card: fold.getState().activeCard },
+  })
+  const phaseEntry = sealed.updatedCards[0]
+  assert.equal(phaseEntry.model, 'glm-5.4 · max') // frozen id preserved
+  const named = stripAnsi(new OrchestratorPhaseCardComponent(phaseEntry, () => lightTheme, () => 'GLM-5.4-Flash').render(84).join('\n'))
+  assert.match(named, /GLM-5\.4-Flash · max/)
+  assert.doesNotMatch(named, /glm-5\.4 · max/)
+  const fallback = stripAnsi(new OrchestratorPhaseCardComponent(phaseEntry, () => lightTheme, () => '').render(84).join('\n'))
+  assert.match(fallback, /glm-5\.4 · max/)
+
+  const finalEntry = {
+    kind: 'final',
+    key: 'final:20',
+    seq: 20,
+    time: 1_700_000_005_000,
+    reason: 'done',
+    reviewRound: 1,
+    model: 'glm-5.3-flash · high',
+    provider: 'zai',
+    modelId: 'glm-5.3-flash',
+    effort: 'high',
+    summary: 'All done.',
+    phase: null,
+    phaseSteps: null,
+  }
+  const namedFinal = stripAnsi(new OrchestratorFinalCardComponent(finalEntry, () => lightTheme, () => 'GLM-5.3-Flash').render(84).join('\n'))
+  assert.match(namedFinal, /GLM-5\.3-Flash · high/)
+  assert.doesNotMatch(namedFinal, /glm-5\.3-flash · high/)
+  // An entry without the frozen route fields falls back to its frozen label.
+  const legacyFinal = { ...finalEntry }
+  delete legacyFinal.provider
+  delete legacyFinal.modelId
+  delete legacyFinal.effort
+  const legacyOut = stripAnsi(new OrchestratorFinalCardComponent(legacyFinal, () => lightTheme, () => 'GLM-5.3-Flash').render(84).join('\n'))
+  assert.match(legacyOut, /glm-5\.3-flash · high/)
+})
+
+// -------------------------------------------------- closed-phase reply markdown (2.42.0) --
+
+function makeRoleEvent(seq, time, role, reason, prev, selection) {
+  return {
+    seq,
+    time,
+    type: ORCHESTRATOR_ROLE_RECORD,
+    ignorable: true,
+    data: { role, reason, plan: '# P\n## Steps\n1. A', notes: null, reviewRound: 1, prev, selection },
+  }
+}
+
+function makeAssistantEvent(seq, time, text) {
+  return {
+    seq,
+    time,
+    type: 'assistant/message',
+    surfaceOp: 'append',
+    data: {
+      turn: 1,
+      step: 1,
+      message: { role: 'assistant', content: [{ type: 'text', text }] },
+      stream: [],
+    },
+  }
+}
+
+const MD_REPLY = '# Report\n- did a\n- did b\n**done**'
+
+function bodyLines(comp, width) {
+  // Strip ANSI and the card's left bar prefix (" ┃ ") so assertions can match
+  // the markdown body text directly.
+  return comp.render(width).map(stripAnsi).map(l => l.replace(/^\s*┃\s?/, '').trimEnd())
+}
+
+test('closed EXECUTOR card (reason review) renders its last reply as full Markdown', () => {
+  const fold = new OrchestratorStateFold()
+  const opened = fold.apply(makeRoleEvent(10, 1, 'planner', 'activate', null, { provider: 'zai', model: 'glm-5.4', reasoningEffort: 'max' }))
+  fold.apply(makeRoleEvent(11, 2, 'executor', 'handoff', 'planner', { provider: 'zai', model: 'glm-5.3-flash', reasoningEffort: 'high' }))
+  fold.apply(makeAssistantEvent(12, 3, MD_REPLY))
+  const sealed = fold.apply({
+    seq: 13,
+    time: 4,
+    type: ORCHESTRATOR_ROLE_RECORD,
+    ignorable: true,
+    data: {
+      role: 'planner', reason: 'review', plan: '# P', notes: null, reviewRound: 1,
+      prev: 'executor', selection: { provider: 'zai', model: 'glm-5.4', reasoningEffort: 'max' },
+      closedCard: fold.getState().activeCard,
+    },
+  })
+  // The sealed executor card is the one with closedReason 'review'.
+  const executorCard = sealed.updatedCards.find(c => c.kind === 'phase' && c.role === 'executor' && c.closed)
+  assert.ok(executorCard, 'expected a sealed executor card')
+  const raw = new OrchestratorPhaseCardComponent(executorCard, () => darkTheme).render(84).join('\n')
+  const lines = bodyLines(new OrchestratorPhaseCardComponent(executorCard, () => darkTheme), 84)
+  assert.ok(raw.includes('\x1b[1m'), 'heading/bold must produce bold SGR')
+  const reportLine = lines.find(l => l.trim() === 'Report')
+  assert.ok(reportLine, 'a plain-text "Report" line must exist')
+  assert.ok(lines.some(l => l.trim() === '- did a'), 'list item - did a on its own line')
+  assert.ok(lines.some(l => l.trim() === '- did b'), 'list item - did b on its own line')
+  assert.ok(!lines.some(l => l.includes('# Report')), 'raw markdown heading must not appear')
+})
+
+test('closed PLANNER card (reason handoff) renders its last reply as full Markdown', () => {
+  const fold = new OrchestratorStateFold()
+  fold.apply(makeRoleEvent(10, 1, 'planner', 'activate', null, { provider: 'zai', model: 'glm-5.4', reasoningEffort: 'max' }))
+  fold.apply(makeAssistantEvent(11, 2, MD_REPLY))
+  const sealed = fold.apply(makeRoleEvent(12, 3, 'executor', 'handoff', 'planner', { provider: 'zai', model: 'glm-5.3-flash', reasoningEffort: 'high' }))
+  const plannerCard = sealed.updatedCards.find(c => c.kind === 'phase' && c.role === 'planner' && c.closed && c.closedReason === 'handoff')
+  assert.ok(plannerCard, 'expected a sealed planner card with handoff')
+  const raw = new OrchestratorPhaseCardComponent(plannerCard, () => darkTheme).render(84).join('\n')
+  const lines = bodyLines(new OrchestratorPhaseCardComponent(plannerCard, () => darkTheme), 84)
+  assert.ok(raw.includes('\x1b[1m'))
+  assert.ok(lines.some(l => l.trim() === 'Report'))
+  assert.ok(lines.some(l => l.trim() === '- did a') && lines.some(l => l.trim() === '- did b'))
+  assert.ok(!lines.some(l => l.includes('# Report')))
+})
+
+test('OPEN executor card still shows a single-line LLM reply preview', () => {
+  const fold = new OrchestratorStateFold()
+  fold.apply(makeRoleEvent(10, 1, 'planner', 'activate', null, { provider: 'zai', model: 'glm-5.4', reasoningEffort: 'max' }))
+  const opened = fold.apply(makeRoleEvent(11, 2, 'executor', 'handoff', 'planner', { provider: 'zai', model: 'glm-5.3-flash', reasoningEffort: 'high' }))
+  fold.apply(makeAssistantEvent(12, 3, MD_REPLY))
+  const openCard = opened.openedCard
+  assert.ok(openCard && !openCard.closed)
+  // Pull the freshly folded card from state (assistant event updates it in place).
+  const liveCard = fold.getState().cards.find(c => c.kind === 'phase' && c.role === 'executor' && !c.closed)
+  const lines = bodyLines(new OrchestratorPhaseCardComponent(liveCard, () => darkTheme), 84)
+  const preview = lines.find(l => l.includes('LLM reply'))
+  assert.ok(preview, 'open card must still show the LLM reply preview line')
+  // stripMarkdownLine flattens '# Report\n- did a\n- did b\n**done**' to one line.
+  assert.ok(!lines.some(l => l.trim() === '- did a'), 'open card must NOT expand markdown')
+  assert.ok(!lines.some(l => l.trim() === 'Report'), 'open card must NOT render markdown headings')
+})
+
+test('closed card with GFM table reply stays within width at 80 columns', () => {
+  const fold = new OrchestratorStateFold()
+  fold.apply(makeRoleEvent(10, 1, 'planner', 'activate', null, { provider: 'zai', model: 'glm-5.4', reasoningEffort: 'max' }))
+  fold.apply(makeAssistantEvent(11, 2, '| a | b |\n| --- | --- |\n| 1 | 2 |'))
+  const sealed = fold.apply(makeRoleEvent(12, 3, 'executor', 'handoff', 'planner', { provider: 'zai', model: 'glm-5.3-flash', reasoningEffort: 'high' }))
+  const plannerCard = sealed.updatedCards.find(c => c.kind === 'phase' && c.role === 'planner' && c.closed)
+  const lines = new OrchestratorPhaseCardComponent(plannerCard, () => darkTheme).render(80)
+  for (const line of lines) {
+    assert.ok(visibleWidth(stripAnsi(line)) <= 80, `line overflows 80: ${stripAnsi(line)}`)
+  }
+})
+
+test('sealed card with 2 replies: #1 is a one-line preview, #2 expands as Markdown', () => {
+  const fold = new OrchestratorStateFold()
+  fold.apply(makeRoleEvent(10, 1, 'planner', 'activate', null, { provider: 'zai', model: 'glm-5.4', reasoningEffort: 'max' }))
+  fold.apply(makeRoleEvent(11, 2, 'executor', 'handoff', 'planner', { provider: 'zai', model: 'glm-5.3-flash', reasoningEffort: 'high' }))
+  // Reply #1: a passing remark. Reply #2: the conclusion.
+  fold.apply(makeAssistantEvent(12, 3, 'Working on it'))
+  fold.apply(makeAssistantEvent(13, 4, MD_REPLY))
+  const sealed = fold.apply(makeRoleEvent(14, 5, 'planner', 'review', 'executor', { provider: 'zai', model: 'glm-5.4', reasoningEffort: 'max' }))
+  const executorCard = sealed.updatedCards.find(c => c.kind === 'phase' && c.role === 'executor' && c.closed)
+  assert.ok(executorCard)
+  assert.equal(executorCard.card.replies.length, 2, 'both replies are kept on the card')
+  const lines = bodyLines(new OrchestratorPhaseCardComponent(executorCard, () => darkTheme), 84)
+  // Reply #1 folded into one preview line, on the same row as its label.
+  assert.ok(lines.some(l => l.includes('Working on it') && l.includes('LLM reply')),
+    'reply #1 must stay a single preview line')
+  // Reply #2 expands: heading text on its own line, list items separated.
+  assert.ok(lines.some(l => l.trim() === 'Report'), 'reply #2 heading must render')
+  assert.ok(lines.some(l => l.trim() === '- did a') && lines.some(l => l.trim() === '- did b'))
+  assert.ok(!lines.some(l => l.includes('# Report')), 'no raw markdown heading')
+  // Exactly one expanded block: only the conclusion carries a bare label line.
+  const bareLabels = lines.filter(l => l.trim() === '▸ LLM reply')
+  assert.equal(bareLabels.length, 1, 'exactly one expanded reply (the last)')
+})
+
+test('Planner card closed by done drops only its last reply (the Final card renders it)', () => {
+  const fold = new OrchestratorStateFold()
+  fold.apply(makeRoleEvent(10, 1, 'planner', 'activate', null, { provider: 'zai', model: 'glm-5.4', reasoningEffort: 'max' }))
+  fold.apply(makeAssistantEvent(11, 2, 'Working on it'))
+  fold.apply(makeAssistantEvent(12, 3, MD_REPLY))
+  const sealed = fold.apply(makeRoleEvent(13, 4, 'planner', 'done', 'planner', { provider: 'zai', model: 'glm-5.4', reasoningEffort: 'max' }))
+  const doneCard = sealed.updatedCards.find(c => c.kind === 'phase' && c.role === 'planner' && c.closed)
+  assert.ok(doneCard, 'expected the sealed planner card')
+  assert.equal(doneCard.closedReason, 'done')
+  const lines = bodyLines(new OrchestratorPhaseCardComponent(doneCard, () => darkTheme), 84)
+  // The LAST reply belongs to the Final card — not expanded (and not previewed) here.
+  assert.ok(!lines.some(l => l.includes('Report')), 'the conclusion is the Final card\'s job')
+  assert.ok(!lines.some(l => l.includes('- did a')), 'no expanded markdown block on a done card')
+  // Earlier replies survive as previews: dropping ALL of them hid the turn's
+  // only visible text whenever the plugin sent no summary (regression N-1).
+  assert.ok(lines.some(l => l.includes('Working on it')), 'earlier replies stay visible as previews')
+})
+
+test('done record with no summary backfills the Final card from the sealed reply', () => {
+  const fold = new OrchestratorStateFold()
+  fold.apply(makeRoleEvent(10, 1, 'planner', 'activate', null, { provider: 'zai', model: 'glm-5.4', reasoningEffort: 'max' }))
+  fold.apply(makeAssistantEvent(11, 2, MD_REPLY))
+  // No `summary` on the record — the plugin often sends none.
+  const sealed = fold.apply(makeRoleEvent(12, 3, 'planner', 'done', 'planner', { provider: 'zai', model: 'glm-5.4', reasoningEffort: 'max' }))
+  const finalEntry = sealed.openedFinalCard
+  assert.ok(finalEntry, 'expected a Final card')
+  assert.equal(finalEntry.summary, MD_REPLY, 'summary backfilled from the last reply')
+  // And it actually renders as Markdown, so the text is visible somewhere.
+  const finalLines = new OrchestratorFinalCardComponent(finalEntry, () => darkTheme).render(84).map(stripAnsi)
+  assert.ok(finalLines.some(l => l.includes('Report')), 'the conclusion is on screen')
+})
+
+test('plugin-supplied closedCard replies are capped to PHASE_REPLIES_CAP and per-reply length', () => {
+  const fold = new OrchestratorStateFold()
+  fold.apply(makeRoleEvent(10, 1, 'planner', 'activate', null, { provider: 'zai', model: 'glm-5.4', reasoningEffort: 'max' }))
+  fold.apply(makeRoleEvent(11, 2, 'executor', 'handoff', 'planner', { provider: 'zai', model: 'glm-5.3-flash', reasoningEffort: 'high' }))
+  const huge = 'x'.repeat(9000)
+  const replies = Array.from({ length: 20 }, (_, i) => ({ seq: i + 1, text: i === 19 ? huge : `reply ${i + 1}` }))
+  const closedCard = {
+    openSeq: 11,
+    role: 'executor',
+    startedAt: 2,
+    latestTool: null,
+    asks: [],
+    todos: [],
+    replies,
+  }
+  const sealed = fold.apply({
+    seq: 12,
+    time: 3,
+    type: ORCHESTRATOR_ROLE_RECORD,
+    ignorable: true,
+    data: {
+      role: 'planner', reason: 'review', plan: '# P', notes: null, reviewRound: 1,
+      prev: 'executor', selection: { provider: 'zai', model: 'glm-5.4', reasoningEffort: 'max' },
+      closedCard,
+    },
+  })
+  const executorCard = sealed.updatedCards.find(c => c.kind === 'phase' && c.role === 'executor')
+  assert.ok(executorCard)
+  assert.equal(executorCard.card.replies.length, 12, 'exactly PHASE_REPLIES_CAP replies survive')
+  for (const reply of executorCard.card.replies) {
+    assert.ok(reply.text.length <= 4000, `reply text capped (got ${reply.text.length})`)
+  }
+  // The surviving tail keeps the most recent replies (the conclusion).
+  assert.ok(executorCard.card.replies.at(-1).text.endsWith('…'), 'the oversized last reply is truncated')
+})
+
+test('DshSessionBridge: isReplaying() is true only while replay() feeds onEvent', async () => {
+  const seen = []
+  const ctx = {
+    on() { return () => {} },
+    get() { return undefined },
+    agents: {
+      async create() { return { agent: { session: { id: 'orc-replay-session' } }, async dispose() {} } },
+    },
+  }
+  const bridge = new DshSessionBridge(ctx, {
+    onLive: () => {},
+    onStatus: () => {},
+    onEvent: () => seen.push(bridge.isReplaying()),
+  })
+  await bridge.ensureAgent()
+  assert.equal(bridge.isReplaying(), false, 'idle before replay')
+  bridge.replay([
+    { seq: 1, time: 1, type: 'user/message', surfaceOp: 'append', data: { turn: 1 } },
+    { seq: 2, time: 2, type: 'assistant/message', surfaceOp: 'append', data: { turn: 1, step: 1, message: { role: 'assistant', content: [] }, stream: [] } },
+  ])
+  assert.deepEqual(seen, [true, true], 'every replayed event sees the flag set')
+  assert.equal(bridge.isReplaying(), false, 'cleared once replay returns')
+  // A throwing listener must not leave the bridge stuck in replay mode.
+  const thrower = new DshSessionBridge({
+    on() { return () => {} },
+    get() { return undefined },
+    agents: { async create() { return { agent: { session: { id: 'orc-throw' } }, async dispose() {} } } },
+  }, {
+    onLive: () => {},
+    onStatus: () => {},
+    onEvent: () => { throw new Error('listener boom') },
+  })
+  await thrower.ensureAgent()
+  assert.throws(() => thrower.replay([{ seq: 1, time: 1, type: 'user/message', surfaceOp: 'append', data: { turn: 1 } }]))
+  assert.equal(thrower.isReplaying(), false, 'finally restores the flag')
+})
+
+test('DshSessionBridge: clearSelection() drops the pending route so a resume cannot inherit it', async () => {
+  const ctx = {
+    on() { return () => {} },
+    get() { return undefined },
+    agents: {
+      async create() { return { agent: { session: { id: 'orc-clear-session' } }, async dispose() {} } },
+    },
+  }
+  const bridge = new DshSessionBridge(ctx, { onLive: () => {}, onStatus: () => {}, onEvent: () => {} })
+  bridge.setSelection({ provider: 'dsh-orchestrator', model: 'orchestrator' })
+  assert.deepEqual(bridge.getSelection(), { provider: 'dsh-orchestrator', model: 'orchestrator' })
+  bridge.clearSelection()
+  assert.equal(bridge.getSelection(), undefined, 'no route survives to carry into agents.resume')
+})
+
+test('DshSessionBridge: getRemoteWatchId() is undefined while driving its own session', async () => {
+  const ctx = {
+    on() { return () => {} },
+    get() { return undefined },
+    agents: {
+      async create() { return { agent: { session: { id: 'orc-own-session' } }, async dispose() {} } },
+    },
+  }
+  const bridge = new DshSessionBridge(ctx, { onLive: () => {}, onStatus: () => {}, onEvent: () => {} })
+  // Before a session exists and after creating one, this process OWNS the
+  // session — so the activation hook must treat its events as live.
+  assert.equal(bridge.getRemoteWatchId(), undefined, 'no watch before a session')
+  await bridge.ensureAgent()
+  assert.equal(bridge.getRemoteWatchId(), undefined, 'owning a session is not watching one')
+})

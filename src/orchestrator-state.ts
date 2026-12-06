@@ -24,7 +24,7 @@ export const ORCHESTRATOR_TOOL_NAMES: ReadonlySet<string> = new Set([
 
 const TOOL_CONTENT_MAX_CHARS = 240
 const REPLY_MAX_CHARS = 4000
-const PHASE_REPLIES_CAP = 12
+export const PHASE_REPLIES_CAP = 12
 const HISTORY_CAP = 20
 
 export type OrchestratorRole = 'planner' | 'executor'
@@ -142,7 +142,13 @@ export interface OrchestratorPhaseCardEntry {
   readonly reason: OrchestratorReason
   readonly reviewRound: number
   readonly plan: string
+  /** Frozen formatted `id · effort` label (backward-compatible display fallback). */
   readonly model: string
+  /** Frozen raw route, kept so render can resolve the catalog display name. */
+  readonly provider?: string
+  readonly modelId?: string
+  /** Frozen reasoning effort, kept so the display label can include it. */
+  readonly effort?: string
   closed: boolean
   closedReason: string
   card: PhaseCardSnapshot
@@ -158,7 +164,11 @@ export interface OrchestratorFinalCardEntry {
   readonly time: number
   readonly reason: 'done'
   readonly reviewRound: number
+  /** Frozen formatted `id · effort` label (backward-compatible display fallback). */
   readonly model: string
+  readonly provider?: string
+  readonly modelId?: string
+  readonly effort?: string
   readonly summary: string
   readonly phase: RoleActivity | null
   readonly phaseSteps: number | null
@@ -356,9 +366,14 @@ export function normalizePhaseCard(raw: unknown): PhaseCardSnapshot | undefined 
       if (!isRecord(reply) || typeof reply.text !== 'string' || reply.text === '') continue
       replies.push({
         seq: typeof reply.seq === 'number' && Number.isFinite(reply.seq) ? reply.seq : replies.length,
-        text: reply.text,
+        text: capReplyText(reply.text),
       })
     }
+    // The same bounds the local fold applies. A plugin-supplied `closedCard`
+    // replaces the folded card wholesale, so without this the card could carry
+    // unbounded reply text / count and the card's Markdown cache (cap
+    // PHASE_REPLIES_CAP) would thrash — every frame re-parsing every reply.
+    if (replies.length > PHASE_REPLIES_CAP) replies.splice(0, replies.length - PHASE_REPLIES_CAP)
   }
 
   return {
@@ -452,13 +467,23 @@ export function planTodosOf(plan: string | null): PhaseTodoItem[] {
   return out
 }
 
-/** Format `model · effort` (or `model` / `''`) from a role selection. */
-export function selectionModelLabel(selection: RoleSelection | null | undefined): string {
+/**
+ * Format `model · effort` (or `model` / `''`) from a role selection.
+ * `displayName` is the catalog display name when known; empty/unknown falls
+ * back to the frozen id in `selection.model`. The underlying selection is
+ * never rewritten — cards replay the frozen id and re-resolve the name at
+ * render time.
+ */
+export function selectionModelLabel(
+  selection: RoleSelection | null | undefined,
+  displayName?: string,
+): string {
   if (selection === null || selection === undefined) return ''
   if (selection.model === '') return ''
+  const model = displayName !== undefined && displayName !== '' ? displayName : selection.model
   return selection.reasoningEffort !== undefined && selection.reasoningEffort !== ''
-    ? `${selection.model} · ${selection.reasoningEffort}`
-    : selection.model
+    ? `${model} · ${selection.reasoningEffort}`
+    : model
 }
 
 /** Flatten markdown into one plain-text line for compact reply previews. */
@@ -1103,6 +1128,13 @@ export class OrchestratorStateFold {
         reviewRound: record.reviewRound,
         plan: record.plan ?? '',
         model: selectionModelLabel(record.selection),
+        ...(record.selection !== null ? {
+          provider: record.selection.provider,
+          modelId: record.selection.model,
+          ...(record.selection.reasoningEffort !== undefined && record.selection.reasoningEffort !== ''
+            ? { effort: record.selection.reasoningEffort }
+            : {}),
+        } : {}),
         closed: false,
         closedReason: '',
         card: activeCard,
@@ -1112,6 +1144,19 @@ export class OrchestratorStateFold {
       this.cards = [...this.cards, openedCard]
       this.openPhase = openedCard
     } else if (record.reason === 'done') {
+      // The Final card owns the closing summary. A `done` record often carries
+      // none (the plugin's summary comes from the last step's text, which a
+      // `step/start` clears, and the abort path sends a fixed line), and the
+      // phase card above is collapsed to previews — so backfill from the just
+      // sealed planner card's final reply. Without this the turn's conclusion
+      // would be visible NOWHERE (the transcript suppresses native assistant
+      // bubbles while a card covers the run).
+      const sealed = updatedCards[updatedCards.length - 1]
+      const sealedLast = sealed?.kind === 'phase' ? sealed.card.replies.at(-1)?.text : undefined
+      const summary = record.summary ?? ''
+      const backfilled = summary.trim() !== '' || sealedLast === undefined
+        ? summary
+        : capReplyText(sealedLast)
       openedFinalCard = {
         kind: 'final',
         key: `final:${Number(event.seq)}`,
@@ -1120,7 +1165,14 @@ export class OrchestratorStateFold {
         reason: 'done',
         reviewRound: record.reviewRound,
         model: selectionModelLabel(record.selection),
-        summary: record.summary ?? '',
+        ...(record.selection !== null ? {
+          provider: record.selection.provider,
+          modelId: record.selection.model,
+          ...(record.selection.reasoningEffort !== undefined && record.selection.reasoningEffort !== ''
+            ? { effort: record.selection.reasoningEffort }
+            : {}),
+        } : {}),
+        summary: backfilled,
         phase: record.phase ?? null,
         phaseSteps: record.phaseSteps ?? null,
       }

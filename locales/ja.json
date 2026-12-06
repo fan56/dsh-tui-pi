@@ -843,6 +843,7 @@
   "orc.cfg.conflict": "他で設定が変更されました。リビジョンを更新しました。もう一度 s で保存してください。",
   "orc.cfg.failed": "書き込み失敗: {error}",
   "orc.cfg.unavailable": "このプロファイルでは dsh-orchestrator 設定を利用できません。",
+  "orc.autosave.failed": "このワークスペースの Orchestrator 設定を保存できませんでした：{error}",
   "orc.cfg.footer": "↑↓ 移動 · Enter 編集 · s 保存 · r 破棄 · Esc 閉じる",
   "orc.view.title": "Orchestrator インスペクタ",
   "orc.view.empty": "このセッションではまだ Orchestrator の活動がありません。",

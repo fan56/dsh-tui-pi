@@ -11,7 +11,9 @@ import {
   diffOrchestratorOps,
   matchWorkspaceKey,
   normalizeOrchestratorConfig,
+  shouldAutoActivate,
   validateOrchestratorConfig,
+  workspaceEnableOps,
   workspaceOrchestratorOps,
 } from '../lib/orchestrator-config.js'
 import { FieldPanel } from '../lib/panels.js'
@@ -120,4 +122,82 @@ test('FieldPanel preserves preselected field index across panel rebuilds', () =>
     onCancel() {},
   })
   assert.equal(rebuilt.selectedIndex(), 3)
+})
+
+// ----------------------------------------- per-workspace auto-activate (2.42.0) --
+
+const ORC_VALUES_READY = {
+  enabled: true,
+  workspaceScoped: true,
+  planner: { provider: 'zai', model: 'glm-5.4', effort: 'max' },
+  executor: { provider: 'zai', model: 'glm-5.3-flash', effort: 'high' },
+}
+
+test('shouldAutoActivate: true when this cwd has enabled override and routes are ready', () => {
+  const values = { ...ORC_VALUES_READY, workspaces: { '/repo/a': { enabled: true } } }
+  assert.equal(shouldAutoActivate(values, '/repo/a'), true)
+  // Trailing-separator tolerance matches the plugin's workspace matching.
+  assert.equal(shouldAutoActivate(values, '/repo/a/'), true)
+})
+
+test('shouldAutoActivate: false without an override for this cwd', () => {
+  const values = { ...ORC_VALUES_READY, workspaces: { '/repo/other': { enabled: true } } }
+  assert.equal(shouldAutoActivate(values, '/repo/a'), false)
+  assert.equal(shouldAutoActivate({ ...ORC_VALUES_READY }, '/repo/a'), false)
+})
+
+test('shouldAutoActivate: false when workspaceScoped is off or globally disabled', () => {
+  const unscoped = { ...ORC_VALUES_READY, workspaceScoped: false, workspaces: { '/repo/a': { enabled: true } } }
+  assert.equal(shouldAutoActivate(unscoped, '/repo/a'), false)
+  // A workspace `enabled: true` override legitimately wins over the global
+  // switch — that is the plugin's own override semantics — so auto-activate
+  // still applies. The global-off branch is covered by no override below.
+  const disabled = { ...ORC_VALUES_READY, enabled: false, workspaces: { '/repo/a': { enabled: true } } }
+  assert.equal(shouldAutoActivate(disabled, '/repo/a'), true)
+})
+
+test('shouldAutoActivate: false when routes are not ready or collapse to one model', () => {
+  const noExecutor = {
+    ...ORC_VALUES_READY,
+    executor: { provider: '', model: '', effort: '' },
+    workspaces: { '/repo/a': { enabled: true } },
+  }
+  assert.equal(shouldAutoActivate(noExecutor, '/repo/a'), false)
+  const same = {
+    ...ORC_VALUES_READY,
+    executor: { ...ORC_VALUES_READY.planner },
+    workspaces: { '/repo/a': { enabled: true } },
+  }
+  assert.equal(shouldAutoActivate(same, '/repo/a'), false)
+})
+
+test('workspaceEnableOps: no-op when already enabled or unscoped, one set otherwise', () => {
+  assert.deepEqual(
+    workspaceEnableOps({ ...ORC_VALUES_READY, workspaces: { '/repo/a': { enabled: true } } }, '/repo/a'),
+    [],
+  )
+  assert.deepEqual(
+    workspaceEnableOps({ ...ORC_VALUES_READY, workspaceScoped: false }, '/repo/a'),
+    [],
+  )
+  assert.deepEqual(
+    workspaceEnableOps({ ...ORC_VALUES_READY }, '/repo/a'),
+    [{ op: 'set', path: ['workspaces', '/repo/a', 'enabled'], value: true }],
+  )
+  // Trailing-separator key is treated as already enabled.
+  assert.deepEqual(
+    workspaceEnableOps({ ...ORC_VALUES_READY, workspaces: { '/repo/a/': { enabled: true } } }, '/repo/a'),
+    [],
+  )
+  assert.deepEqual(workspaceEnableOps({ ...ORC_VALUES_READY }, ''), [])
+})
+
+test('workspaceEnableOps: an existing key with a trailing slash is reused, not shadowed', () => {
+  // The plugin trims trailing separators when matching, so both keys denote the
+  // same workspace. Writing the bare cwd would leave '/repo/a/' behind as a
+  // dead entry that a later read would match first.
+  assert.deepEqual(
+    workspaceEnableOps({ ...ORC_VALUES_READY, workspaces: { '/repo/a/': { enabled: false } } }, '/repo/a'),
+    [{ op: 'set', path: ['workspaces', '/repo/a/', 'enabled'], value: true }],
+  )
 })

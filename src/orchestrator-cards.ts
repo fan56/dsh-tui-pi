@@ -7,18 +7,24 @@
  *   - Final Reply Completion Card (success left bar, full Markdown summary)
  *
  * Plain text is clipped via `clipToWidth` BEFORE ANSI SGR styling everywhere
- * (iron rule 3). When a Planner phase closes as a direct answer (`direct`, no
- * handoff / no `done` card), its final reply renders as full Markdown inside
- * the card because terminal transcripts cannot click-to-expand collapsed rows.
+ * (iron rule 3). A SEALED phase card renders its FINAL reply as full Markdown
+ * inside the card because terminal transcripts cannot click-to-expand
+ * collapsed rows; earlier replies stay one-line previews, and a Planner card
+ * closed by `done` keeps only previews (the following Final card carries the
+ * closing summary).
  */
 
 import { Markdown, type Component } from '@earendil-works/pi-tui'
 import { t } from './i18n/index.ts'
+import type { ModelNameGetter } from './model-display.ts'
 import {
+  PHASE_REPLIES_CAP,
+  selectionModelLabel,
   stripMarkdownLine,
   type OrchestratorFinalCardEntry,
   type OrchestratorPhaseCardEntry,
   type RoleActivity,
+  type RoleSelection,
 } from './orchestrator-state.ts'
 import { clipToWidth, visibleWidth } from './text.ts'
 import { ansiFg, BOLD, RESET, type TuiTheme } from './theme/index.ts'
@@ -118,6 +124,25 @@ function wrapBarLine(styledContent: string, barColor: string): string {
 }
 
 /**
+ * Resolve the frozen card route to its catalog display name at render time.
+ * The entry keeps the frozen id; only the label re-resolves, so replayed cards
+ * pick up a name when the catalog finishes loading.
+ */
+export function cardModelLabel(
+  entry: { model: string; provider?: string; modelId?: string; effort?: string },
+  getModelName: ModelNameGetter,
+): string {
+  if (entry.modelId === undefined || entry.modelId === '') return entry.model
+  const selection: RoleSelection = {
+    provider: entry.provider ?? '',
+    model: entry.modelId,
+    ...(entry.effort !== undefined && entry.effort !== '' ? { reasoningEffort: entry.effort } : {}),
+  }
+  const name = getModelName(selection.provider, selection.model)
+  return selectionModelLabel(selection, name)
+}
+
+/**
  * Render one Planner or Executor phase card inside `TranscriptRenderer`.
  * Updates in place as `tool/call`, `tool/result`, `todo/write`, `ask_user_question`,
  * and `assistant/message` arrive; seals in place when closed.
@@ -125,13 +150,24 @@ function wrapBarLine(styledContent: string, barColor: string): string {
 export class OrchestratorPhaseCardComponent implements Component {
   private entry: OrchestratorPhaseCardEntry
   private readonly getTheme: () => TuiTheme
-  private cachedMdText: string | undefined
-  private cachedMdTheme: TuiTheme | undefined
-  private cachedMd: Markdown | undefined
+  private readonly getModelName: ModelNameGetter
+  /**
+   * Bounded Markdown cache keyed by reply text. A single-entry cache would
+   * thrash when a frame needs more than one rendered block (previews plus the
+   * expanded last reply). Reply text and count are capped at fold time
+   * (REPLY_MAX_CHARS, PHASE_REPLIES_CAP), so the worst case stays bounded.
+   */
+  private readonly mdCache = new Map<string, Markdown>()
+  private mdCacheTheme: TuiTheme | undefined
 
-  constructor(entry: OrchestratorPhaseCardEntry, getTheme: () => TuiTheme) {
+  constructor(
+    entry: OrchestratorPhaseCardEntry,
+    getTheme: () => TuiTheme,
+    getModelName: ModelNameGetter = () => '',
+  ) {
     this.entry = entry
     this.getTheme = getTheme
+    this.getModelName = getModelName
   }
 
   update(entry: OrchestratorPhaseCardEntry): void {
@@ -139,19 +175,28 @@ export class OrchestratorPhaseCardComponent implements Component {
   }
 
   invalidate(): void {
-    this.cachedMd?.invalidate()
+    for (const md of this.mdCache.values()) md.invalidate()
   }
 
   private getMarkdown(text: string, theme: TuiTheme): Markdown {
-    if (this.cachedMd !== undefined && this.cachedMdText === text && this.cachedMdTheme === theme) {
-      return this.cachedMd
+    // Theme swap: a cached Markdown holds the old theme's syntax colors.
+    if (this.mdCacheTheme !== theme) {
+      this.mdCache.clear()
+      this.mdCacheTheme = theme
     }
-    this.cachedMdText = text
-    this.cachedMdTheme = theme
-    this.cachedMd = new Markdown(text, 0, 0, theme.markdown, {
+    const hit = this.mdCache.get(text)
+    if (hit !== undefined) return hit
+    const md = new Markdown(text, 0, 0, theme.markdown, {
       color: line => ansiFg(theme.palette.fgDefault) + line + RESET,
     })
-    return this.cachedMd
+    this.mdCache.set(text, md)
+    // A sealed card expands one reply per frame, so this cap is generous; it
+    // exists so a pathological stream cannot grow the cache without bound.
+    if (this.mdCache.size > PHASE_REPLIES_CAP) {
+      const oldest = this.mdCache.keys().next().value
+      if (oldest !== undefined) this.mdCache.delete(oldest)
+    }
+    return md
   }
 
   render(width: number): string[] {
@@ -170,7 +215,8 @@ export class OrchestratorPhaseCardComponent implements Component {
     const statusStyled = `${ansiFg(p.fgMuted)}${statusPlain}${RESET}`
 
     const metaParts: string[] = []
-    if (entry.model !== '') metaParts.push(entry.model)
+    const modelLabel = cardModelLabel(entry, this.getModelName)
+    if (modelLabel !== '') metaParts.push(modelLabel)
     if (entry.reviewRound > 0 || isExecutor) {
       metaParts.push(t('orc.card.reviewRound', { round: String(entry.reviewRound) }))
     }
@@ -297,40 +343,53 @@ export class OrchestratorPhaseCardComponent implements Component {
       }
     }
 
-    // Direct-answer Planner card: expand the final reply in full Markdown so
-    // terminal users can read the complete response without a click handler.
-    const directAnswerExpand = entry.closed
-      && entry.closedReason === 'direct'
-      && entry.role === 'planner'
-      && card.replies.length > 0
-    const collapsedReplies = directAnswerExpand ? card.replies.slice(0, -1) : card.replies
-    for (const reply of collapsedReplies) {
+    // Reply rendering. A SEALED card expands only its LAST reply as full
+    // Markdown (headings bold, lists bulleted, tables box-drawn) so the user
+    // can read the conclusion without a click-to-expand handler; earlier
+    // replies stay as one-line previews — they are usually passing remarks
+    // ("Running tests…") and expanding them all would triple the card height
+    // and shove the transcript out from under the reader. An OPEN card keeps
+    // single-line previews (+ the streaming tail): reflowing Markdown per
+    // streamed token would violate the no-reparse-per-delta rule (iron
+    // rule 2). A Planner card closed by `done` is handled right below.
+    // Reply count and text length are bounded at fold time
+    // (PHASE_REPLIES_CAP, REPLY_MAX_CHARS).
+    const labelPlain = `▸ ${t('orc.card.replyLabel')}`
+    // A Planner card closed by `done` drops its LAST reply only: the Final card
+    // that immediately follows renders that same text as its summary, so
+    // expanding it twice would duplicate a whole paragraph. Earlier replies
+    // still show as previews — dropping all of them lost the conclusion
+    // entirely whenever the plugin sent no summary.
+    const dropLast = entry.closed && entry.closedReason === 'done' && entry.role === 'planner'
+    const replies = dropLast ? card.replies.slice(0, -1) : card.replies
+    // Nothing expands on a `done` card: the surviving replies are context
+    // previews, and the conclusion lives in the Final card's summary.
+    const expandLast = entry.closed && !dropLast && replies.length > 0
+    const previewReplies = expandLast ? replies.slice(0, -1) : replies
+    for (const reply of previewReplies) {
       const preview = stripMarkdownLine(reply.text) || reply.text.trim()
-      const tag = `▸ ${t('orc.card.replyLabel')} `
+      const tag = `${labelPlain} `
       const budget = Math.max(4, innerWidth - visibleWidth(tag))
       const clipped = clipToWidth(preview, budget)
       lines.push(wrapBarLine(
-        `${ansiFg(p.fgSubtle)}▸ ${t('orc.card.replyLabel')}${RESET} ${ansiFg(p.fgMuted)}${clipped}${RESET}`,
+        `${ansiFg(p.fgSubtle)}${labelPlain}${RESET} ${ansiFg(p.fgMuted)}${clipped}${RESET}`,
         barColor,
       ))
     }
-
-    if (!entry.closed && entry.streamPreview !== undefined && entry.streamPreview !== '') {
-      const tag = `▸ ${t('orc.card.replyLabel')} `
+    if (expandLast) {
+      const last = replies[replies.length - 1]!
+      lines.push(wrapBarLine(`${ansiFg(p.fgSubtle)}${labelPlain}${RESET}`, barColor))
+      for (const mdLine of this.getMarkdown(last.text, theme).render(innerWidth)) {
+        lines.push(wrapBarLine(mdLine, barColor))
+      }
+    } else if (!entry.closed && entry.streamPreview !== undefined && entry.streamPreview !== '') {
+      const tag = `${labelPlain} `
       const budget = Math.max(4, innerWidth - visibleWidth(tag))
       const clipped = clipToWidth(stripMarkdownLine(entry.streamPreview) || entry.streamPreview, budget)
       lines.push(wrapBarLine(
-        `${ansiFg(p.accent)}▸ ${t('orc.card.replyLabel')}${RESET} ${ansiFg(p.fgDefault)}${clipped}${RESET}`,
+        `${ansiFg(p.accent)}${labelPlain}${RESET} ${ansiFg(p.fgDefault)}${clipped}${RESET}`,
         barColor,
       ))
-    }
-
-    if (directAnswerExpand) {
-      const finalReply = card.replies[card.replies.length - 1]!
-      const mdLines = this.getMarkdown(finalReply.text, theme).render(innerWidth)
-      for (const mdLine of mdLines) {
-        lines.push(wrapBarLine(mdLine, barColor))
-      }
     }
 
     if (entry.closed) {
@@ -365,12 +424,18 @@ export class OrchestratorPhaseCardComponent implements Component {
 export class OrchestratorFinalCardComponent implements Component {
   private readonly entry: OrchestratorFinalCardEntry
   private readonly getTheme: () => TuiTheme
+  private readonly getModelName: ModelNameGetter
   private cachedMdTheme: TuiTheme | undefined
   private cachedMd: Markdown | undefined
 
-  constructor(entry: OrchestratorFinalCardEntry, getTheme: () => TuiTheme) {
+  constructor(
+    entry: OrchestratorFinalCardEntry,
+    getTheme: () => TuiTheme,
+    getModelName: ModelNameGetter = () => '',
+  ) {
     this.entry = entry
     this.getTheme = getTheme
+    this.getModelName = getModelName
   }
 
   invalidate(): void {
@@ -401,7 +466,8 @@ export class OrchestratorFinalCardComponent implements Component {
     const statusStyled = `${ansiFg(p.fgMuted)}${statusPlain}${RESET}`
 
     const metaParts: string[] = []
-    if (entry.model !== '') metaParts.push(entry.model)
+    const modelLabel = cardModelLabel(entry, this.getModelName)
+    if (modelLabel !== '') metaParts.push(modelLabel)
     metaParts.push(t('orc.card.reviewRound', { round: String(entry.reviewRound) }))
     const clock = clockOf(entry.time)
     if (clock !== '') metaParts.push(clock)

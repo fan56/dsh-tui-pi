@@ -22,7 +22,8 @@ import {
   type TUI,
 } from '@earendil-works/pi-tui'
 import { t } from './i18n/index.ts'
-import { clockOf, formatCardMetricsParts, phaseStatusText } from './orchestrator-cards.ts'
+import { cardModelLabel, clockOf, formatCardMetricsParts, phaseStatusText } from './orchestrator-cards.ts'
+import type { ModelNameGetter } from './model-display.ts'
 import {
   selectionModelLabel,
   sortedToolPairs,
@@ -88,6 +89,7 @@ export function buildInspectorTabContainer(
   tab: InspectorTabId,
   state: OrchestratorState,
   theme: TuiTheme,
+  getModelName: ModelNameGetter = () => '',
 ): Container {
   const doc = new Container()
   const p = theme.palette
@@ -98,7 +100,10 @@ export function buildInspectorTabContainer(
       : state.role === 'planner'
         ? t('orc.dock.rolePlan')
         : t('orc.view.inactive')
-    const model = selectionModelLabel(state.selection) || t('orc.cfg.notConfigured')
+    const selectionName = state.selection !== null
+      ? getModelName(state.selection.provider, state.selection.model)
+      : ''
+    const model = selectionModelLabel(state.selection, selectionName) || t('orc.cfg.notConfigured')
     doc.addChild(new Text(
       `${BOLD}${ansiFg(p.accent)}${roleLabel}${RESET}  ${ansiFg(p.fgMuted)}${model}${RESET}  ${ansiFg(p.fgSubtle)}${t('orc.card.reviewRound', { round: String(state.reviewRound) })}${RESET}`,
       1, 0,
@@ -151,7 +156,7 @@ export function buildInspectorTabContainer(
         count += 1
         const badge = phaseEntry.role === 'executor' ? t('orc.card.badgeExecutor') : t('orc.card.badgePlanner')
         const clock = clockOf(phaseEntry.closeTime ?? phaseEntry.time)
-        const meta = [phaseEntry.model, phaseStatusText(phaseEntry), clock].filter(Boolean).join(' · ')
+        const meta = [cardModelLabel(phaseEntry, getModelName), phaseStatusText(phaseEntry), clock].filter(Boolean).join(' · ')
         doc.addChild(new Text(
           `${BOLD}${ansiFg(phaseEntry.role === 'executor' ? p.success : p.accent)}${badge}${RESET} ${ansiFg(p.fgSubtle)}${meta}${RESET}`,
           1, 0,
@@ -174,7 +179,7 @@ export function buildInspectorTabContainer(
       } else {
         count += 1
         const clock = clockOf(card.time)
-        const meta = [card.model, clock].filter(Boolean).join(' · ')
+        const meta = [cardModelLabel(card, getModelName), clock].filter(Boolean).join(' · ')
         doc.addChild(new Text(
           `${BOLD}${ansiFg(p.success)}✓ ${t('orc.card.badgeFinal')}${RESET} ${ansiFg(p.fgSubtle)}${meta}${RESET}`,
           1, 0,
@@ -221,6 +226,7 @@ class OrchestratorInspectorPanel implements Component {
   private readonly theme: TuiTheme
   private readonly state: OrchestratorState
   private readonly onClose: () => void
+  private readonly getModelName: ModelNameGetter
 
   private activeTab: InspectorTabId = 'plan'
   private scrollTop = 0
@@ -229,12 +235,19 @@ class OrchestratorInspectorPanel implements Component {
   private container: Container
   private readonly widthCache = new Map<number, string[]>()
 
-  constructor(tui: TUI, theme: TuiTheme, state: OrchestratorState, onClose: () => void) {
+  constructor(
+    tui: TUI,
+    theme: TuiTheme,
+    state: OrchestratorState,
+    onClose: () => void,
+    getModelName: ModelNameGetter,
+  ) {
     this.tui = tui
     this.theme = theme
     this.state = state
     this.onClose = onClose
-    this.container = buildInspectorTabContainer(this.activeTab, this.state, this.theme)
+    this.getModelName = getModelName
+    this.container = buildInspectorTabContainer(this.activeTab, this.state, this.theme, this.getModelName)
   }
 
   invalidate(): void {
@@ -246,7 +259,7 @@ class OrchestratorInspectorPanel implements Component {
     this.activeTab = next
     this.scrollTop = 0
     this.widthCache.clear()
-    this.container = buildInspectorTabContainer(this.activeTab, this.state, this.theme)
+    this.container = buildInspectorTabContainer(this.activeTab, this.state, this.theme, this.getModelName)
     this.tui.requestRender()
   }
 
@@ -341,6 +354,7 @@ export function openOrchestratorInspector(
   theme: TuiTheme,
   state: OrchestratorState,
   restoreFocus: () => void,
+  getModelName?: ModelNameGetter,
   onError?: (message: string) => void,
 ): Promise<void> {
   return new Promise(resolve => {
@@ -360,7 +374,7 @@ export function openOrchestratorInspector(
         resolve()
       }
     })
-    const panel = new OrchestratorInspectorPanel(tui, theme, state, finish)
+    const panel = new OrchestratorInspectorPanel(tui, theme, state, finish, getModelName ?? (() => ''))
     host.open(panel, '90%', '85%')
   })
 }

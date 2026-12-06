@@ -843,6 +843,7 @@
   "orc.cfg.conflict": "설정이 다른 곳에서 변경되어 리비전을 새로고침했습니다. 다시 저장하려면 s를 누르세요.",
   "orc.cfg.failed": "쓰기 실패: {error}",
   "orc.cfg.unavailable": "이 프로필에서 dsh-orchestrator 설정을 사용할 수 없습니다.",
+  "orc.autosave.failed": "이 워크스페이스의 Orchestrator 설정을 저장할 수 없습니다: {error}",
   "orc.cfg.footer": "↑↓ 이동 · Enter 편집 · s 저장 · r 취소 · Esc 닫기",
   "orc.view.title": "Orchestrator 검사기",
   "orc.view.empty": "이 세션에는 아직 Orchestrator 활동이 없습니다.",

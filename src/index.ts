@@ -159,9 +159,12 @@ import { registerApprovalProvider } from './approval.ts'
 import { askLanguageChoice, type AskSeam, type LanguageOutcome } from './language-ask.ts'
 import { checkHostSupport } from './host-version.ts'
 import { installStderrQuiet, setStderrQuietEnabled } from './stderr-quiet.ts'
+import { autoActivateSelection, rememberActivation } from './orchestrator-autosave.ts'
+import { createModelNameLookup } from './model-display.ts'
 import { OrchestratorDock } from './orchestrator-dock.ts'
 import { hasOrchestratorSettings, openOrchestratorConfigPanel, OrchestratorConfigView } from './orchestrator-config.ts'
 import { openOrchestratorInspector } from './orchestrator-inspector.ts'
+import { parseRoleRecord } from './orchestrator-state.ts'
 
 export const name = 'dsh-tui-pi'
 
@@ -511,6 +514,11 @@ export function apply(ctx: Context, config: TuiSettings): void {
     // it. Flipped by the panel through its setModalActive dep.
     let askUserActive = false
     const dialogQueue = new DialogQueue()
+    // One shared synchronous display-name getter for the dock, transcript
+    // cards and the inspector. The async fill calls ui.requestRender() only
+    // after the catalog reply lands (well after startTui returns), so the
+    // deferred `ui` reference is safe. Render paths never await it.
+    const getModelName = createModelNameLookup(ctx, () => ui.requestRender())
     const ui = startTui({
       onSubmit: text => {
         void submit(text)
@@ -716,6 +724,7 @@ export function apply(ctx: Context, config: TuiSettings): void {
               ui.theme,
               renderer.getOrchestratorState(),
               refocusEditor,
+              getModelName,
               message => renderer.renderNotice(message, 'error'),
             )
             break
@@ -803,11 +812,12 @@ export function apply(ctx: Context, config: TuiSettings): void {
       applyTheme(resolveTheme(process.env, pref, themeRegistry))
     }
 
-    const renderer = new TranscriptRenderer(ui.transcript, ui.theme, () => ui.requestRender(), startupInfo)
+    const renderer = new TranscriptRenderer(ui.transcript, ui.theme, () => ui.requestRender(), startupInfo, getModelName)
     const orchestratorDock = new OrchestratorDock(
       () => ui.theme,
       () => renderer.getOrchestratorState(),
       () => agentStatus === 'running',
+      getModelName,
     )
     ui.orchestratorDock.addChild(orchestratorDock)
     // Startup notices for a broken/misleading keybindings file — the TUI keeps
@@ -912,6 +922,8 @@ export function apply(ctx: Context, config: TuiSettings): void {
     // with a repaint request here. The badge reads the cached current preset
     // (see the provider below), so a knob change must refresh the cache too.
     const PERMISSION_KNOB_EVENTS = new Set(['permission/preset', 'sandbox/mode', 'approval/policy'])
+    // Sessions whose activation we already persisted (one write per session).
+    const autosavedSessions = new Set<string>()
     const bridgeCallbacks: BridgeCallbacks = {
       onEvent: (event: SessionEvent) => {
         renderer.applyEvent(event)
@@ -919,6 +931,24 @@ export function apply(ctx: Context, config: TuiSettings): void {
         // live surfaces above the chat input, never transcript blocks.
         liveWidgets.applyEvent(event)
         liveWidgets.setOrchestratorActive(renderer.getOrchestratorState().role !== null)
+        // Remember the per-workspace activation once it actually happens, so
+        // the next session in this cwd can auto-enter the loop. The write is
+        // fire-and-forget and never blocks rendering.
+        // Replay feeds a resume's HISTORICAL records through this same hook: a
+        // session activated in workspace A, resumed in B, must not mark B as
+        // enabled. Only a live activation writes.
+        // ...and a watched REMOTE session (another process, possibly another
+        // cwd) is history too: its activation must not mark this cwd enabled.
+        if (!bridge.isReplaying() && bridge.getRemoteWatchId() === undefined) {
+          const record = parseRoleRecord(event)
+          if (record?.reason === 'activate') {
+            const sessionKey = String(bridge.getSessionId() ?? event.seq)
+            if (!autosavedSessions.has(sessionKey)) {
+              autosavedSessions.add(sessionKey)
+              void rememberActivation(ctx, process.cwd())
+            }
+          }
+        }
         if (event.type === 'todo/write') {
           liveWidgets.renderTodos(event.data.todos)
         }
@@ -1002,6 +1032,41 @@ export function apply(ctx: Context, config: TuiSettings): void {
       idleReleaseSec: () => config.idleReleaseSec.get(),
     })
     bridgeRef = bridge
+    // Per-workspace Orchestrator memory: a NEW session in an enabled cwd starts
+    // on the virtual route. Applied at startup and by every fresh-session path
+    // (startNewSession) — never on a model/selection event or a running
+    // session — so an in-session `/orchestrator off` is not undone. It sets the
+    // bridge selection (the same seam /model uses) WITHOUT persisting
+    // agent-default-model: the durable default stays untouched by this feature.
+    const applyWorkspaceAutoActivation = (): boolean => {
+      // Never touch a live session — and never while a resume is in flight:
+      // `handle` stays undefined until `agents.resume` settles, so a retry
+      // landing in that window would re-pin a selection the resume path just
+      // cleared (its `selectionUserPinned` would then suppress the late
+      // re-seed).
+      if (bridge.getAgent() !== undefined) return true
+      if (bridge.getResumingSessionId() !== undefined) return true
+      const selection = autoActivateSelection(ctx, process.cwd())
+      if (selection !== undefined) bridge.setSelection(selection)
+      return selection !== undefined
+    }
+    // The settings service mounts asynchronously (~144ms transient undefined,
+    // see AGENTS.md "Config safety") and `settings` is deliberately NOT in
+    // `inject` — adding it would delay the whole TUI boot. So the STARTUP
+    // application waits bounded for it: the bounded retry runs only here, at
+    // boot; every later path (/new, preset FRESH) has settings up already.
+    const applyWorkspaceAutoActivationAtBoot = (
+      deadline = Date.now() + 2000,
+    ): void => {
+      if (applyWorkspaceAutoActivation()) return
+      if (ctx.get('settings') !== undefined || Date.now() >= deadline) return
+      const timer = setTimeout(() => {
+        timer.unref?.()
+        applyWorkspaceAutoActivationAtBoot(deadline)
+      }, 25)
+      timer.unref?.()
+    }
+    applyWorkspaceAutoActivationAtBoot()
     // Preset memory's creation-time leg: seed the remembered selection so the
     // FIRST session creation (the lazy create on the first submitted prompt)
     // records `meta.agentPreset` — without this the launch selection would be
@@ -1602,6 +1667,10 @@ export function apply(ctx: Context, config: TuiSettings): void {
         // Switching sessions cancels any in-flight btw (Q5b) — its snapshot
         // belongs to the session being left.
         btwController.cancelAll()
+        // A resume must not inherit the route chosen for a NEW session here
+        // (the per-workspace Orchestrator auto-activation applies at startup
+        // and on /new): `resume` passes this selection as `agentOptions`.
+        bridge.clearSelection()
         try {
           resumed = await bridge.resume(target.id)
         } catch (error: unknown) {
@@ -1875,6 +1944,11 @@ export function apply(ctx: Context, config: TuiSettings): void {
     if (stashedSessionId !== undefined) {
       void (async () => {
         try {
+          // Third cold-resume path (with /resume and boot --resume): the
+          // pending selection was chosen for a NEW session, so drop it before
+          // resuming — a session-level `/orchestrator off` must survive a
+          // /reload instead of being re-pinned by the startup auto-activation.
+          bridge.clearSelection()
           const resumed = await bridge.resume(stashedSessionId)
           // Mirror the /resume flow: seed the badge cache, drop the previous
           // session's render state, and replay only the seed history.
@@ -1904,6 +1978,10 @@ export function apply(ctx: Context, config: TuiSettings): void {
       void (async () => {
         try {
           await inspectPersistedSession(ctx, SessionId(bootResumeId))
+          // The startup auto-activation may have selected the virtual
+          // Orchestrator route for a NEW session; a boot resume must not carry
+          // it into this persisted session's `agentOptions`.
+          bridge.clearSelection()
           const resumed = await bridge.resume(SessionId(bootResumeId))
           refreshPermissionPreset()
           renderer.clear()
@@ -1970,6 +2048,10 @@ export function apply(ctx: Context, config: TuiSettings): void {
       // The widget's agents already cleared via the bridge's onLive([]); drop
       // the previous session's todos too.
       liveWidgets.clear()
+      // A fresh session in an Orchestrator-enabled workspace starts on the
+      // virtual route. Every fresh-start path funnels through here — /new, the
+      // preset FRESH switch, the fork fallbacks — so they cannot drift apart.
+      applyWorkspaceAutoActivation()
     }
 
     /**
@@ -2006,6 +2088,7 @@ export function apply(ctx: Context, config: TuiSettings): void {
     }
 
     const newHandler: LocalCommandHandler = async () => {
+      // startNewSession() applies the workspace auto-activation itself.
       await startNewSession()
       return { kind: 'success' as const, text: t('tui.new.done') }
     }
@@ -2474,6 +2557,7 @@ export function apply(ctx: Context, config: TuiSettings): void {
             ui.theme,
             renderer.getOrchestratorState(),
             refocusEditor,
+            getModelName,
             message => renderer.renderNotice(message, 'error'),
           )
           renderer.renderCommandEcho(line, undefined, '')

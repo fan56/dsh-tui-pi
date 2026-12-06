@@ -4,6 +4,89 @@ All notable changes to dsh-tui-pi are documented here, grouped by release.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/);
 this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.42.0] - 2026-12-06
+
+### Added
+- **Catalog model names instead of raw model ids on every Orchestrator
+  surface.** The dock's right-hand chip, the Planner/Executor phase cards, the
+  Final card header and both inspector tabs now resolve the exact route through
+  the host's `llm.resolveModelInfo` and render its `name` (falling back to the
+  id when the catalog has not loaded, no longer lists the route, or the
+  service is absent) — the same `name || id` rule the Web/Desktop client uses.
+  The new `src/model-display.ts` exposes a SYNCHRONOUS `createModelNameLookup`
+  getter over a bounded cache: a miss returns the id immediately and fills the
+  name in the background, so render paths never await and never call a service
+  (iron rule 1). One shared getter is built in `index.ts` and handed to the
+  dock, `TranscriptRenderer` (which forwards it to both card components),
+  `openOrchestratorInspector` and the inspector panel. Card entries keep the
+  frozen `model` string for backward compatibility and gain optional frozen
+  `provider` / `modelId` / `effort` fields so replayed cards re-resolve the
+  name at render time. Tests: `test/model-display.test.mjs` (5) plus two
+  display-name cases in `test/orchestrator-ui.test.mjs`.
+- **Remember per-workspace Orchestrator activation.** Once `/orchestrator on`
+  (or the model picker's Orchestrator entry) activates the loop in a workspace,
+  the TUI persists `workspaces[cwd].enabled = true` into the shared
+  `dsh-orchestrator` settings entry — the same document the Web/Desktop config
+  page edits — through one revision-fenced `settings.mutate` with a single
+  `SettingsConflictError` retry; a failure surfaces one notice on the shared
+  notice bridge (`orc.autosave.failed`, all four locales) instead of a raw
+  stderr line. A new session in that cwd then starts on the virtual route
+  (`applyWorkspaceAutoActivation` applies `bridge.setSelection` at startup and
+  after `/new`), so the dock shows `⇄ Orchestrator` without another `/on`.
+  `agent-default-model` is deliberately NOT rewritten — the durable default
+  stays untouched. The selection is never re-applied to a live session or on a
+  `model/selection` event, so an in-session `/orchestrator off` sticks.
+  `src/orchestrator-config.ts` gained the pure `shouldAutoActivate` and
+  `workspaceEnableOps` helpers; `src/orchestrator-autosave.ts` holds the
+  settings-facing flow. The write is skipped while a resume replays its log
+  (`DshSessionBridge.isReplaying()`), so a past activation recorded in another
+  workspace cannot mark the current one; the boot `--resume` and `/resume` paths
+  call the new `clearSelection()` so a resumed session never inherits the
+  virtual route intended for a NEW one. That clear is unconditional by design:
+  after `/model X` then `/resume`, X no longer rides into the resumed session's
+  `agentOptions` — keeping the pin would re-introduce the inheritance this
+  guards against; and the startup application waits
+  bounded (~2s) for the asynchronously mounted settings service while the
+  `/new` paths stay synchronous, and it yields while a resume is in flight. The
+  write is also skipped while the bridge is only WATCHING a remote session
+  another process owns (`getRemoteWatchId()`), and the `/reload`
+  stash-resume path clears the pending route like `/resume` and boot
+  `--resume` do. An existing workspace key is reused when it differs only by a
+  trailing separator, and every outcome of the catalog lookup is cached so a
+  route resolves at most once. Tests: 6 in
+  `test/orchestrator-config.test.mjs` and a new
+  `test/orchestrator-autosave.test.mjs` (8).
+
+### Fixed
+- **Closed Orchestrator phase cards render their last reply as real Markdown.**
+  A SEALED card — Executor cards, and Planner cards closed by handoff / review
+  / progress / tool-failures / user — now renders its FINAL reply through the
+  `Markdown` component (bold headings, bulleted lists on their own lines,
+  box-drawn GFM tables, wrapped long lines) instead of flattening it with
+  `stripMarkdownLine` into one run-on preview line. Earlier replies keep the
+  one-line preview: they are usually passing remarks ("Running tests…") and
+  expanding them all tripled the card height and shoved the transcript out from
+  under the reader. A Planner card closed by `done` drops only its LAST reply
+  (the Final card immediately after renders that same text as its summary);
+  earlier replies stay as previews. When a `done` record carries no summary —
+  the plugin's summary comes from the last step's text, which a `step/start`
+  clears, and the abort path sends a fixed line — the Final card's summary is
+  backfilled from that last reply, so the turn's conclusion is never lost. Only the closed-reason `direct` path did any
+  of this before, which is why the headings and lists users saw during a normal
+  planner→handoff→executor→review loop appeared unrendered. An OPEN card keeps
+  the single-line preview and the streaming tail (re-parsing Markdown per
+  streamed token would violate iron rule 2); it expands once when it seals. The
+  phase card's Markdown cache is now a bounded `Map` keyed by reply text (cap
+  `PHASE_REPLIES_CAP` = 12, cleared on theme change). Bounds are enforced on
+  BOTH paths — the local fold and a plugin-supplied `closedCard` snapshot, which
+  `normalizePhaseCard` now truncates to the last `PHASE_REPLIES_CAP` replies of
+  at most `REPLY_MAX_CHARS` (4000) each. Tests: eight cases in
+  `test/orchestrator-ui.test.mjs` (executor card, handoff-closed planner card,
+  two-reply preview-then-expand, `done` planner card dropping only its last
+  reply, `done` record with no summary backfilling the Final card,
+  plugin-supplied replies capped to 12/4000, open card still one line, GFM
+  table within 80 columns).
+
 ## [2.41.0] - 2026-12-06
 
 ### Added

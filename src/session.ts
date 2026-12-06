@@ -385,6 +385,13 @@ export class DshSessionBridge {
   }
   private readonly disposers: Array<() => void> = []
   private sessionId: SessionId | undefined
+  /**
+   * True while `replay()` feeds historical events back through `onEvent`.
+   * Replayed records describe a PAST activation in some other cwd, so
+   * listeners that persist per-workspace state must ignore them — only a
+   * live activation may write (see index.ts's rememberActivation hook).
+   */
+  private replaying = false
   /** Agent preset id to pass to `meta.agentPreset` on the next `createSession`. */
   private agentPreset: string | undefined
   private selection: ModelSelection | undefined
@@ -1392,6 +1399,16 @@ export class DshSessionBridge {
     })
   }
 
+  /**
+   * The session id this bridge is only WATCHING (another process owns it), or
+   * undefined when it drives its own session. Watched events are a remote
+   * session's history, so listeners that persist per-workspace state must not
+   * treat them as a local activation.
+   */
+  getRemoteWatchId(): string | undefined {
+    return this.remoteWatchId
+  }
+
   private async maybePromoteRemoteInner(): Promise<void> {
     if (this.promotingRemote || this.running) return
     const id = this.remoteWatchId
@@ -1870,16 +1887,26 @@ export class DshSessionBridge {
     this.currentRoute = undefined
     this.routeUsage.clear()
     const sessionId = this.sessionId
-    for (const event of events) {
-      // Replay feeds the parent log only — fold its persisted workflow events
-      // through the same tracking logic so the agents view is rebuilt; child
-      // live events arrive via the subscription after resume.
-      if (sessionId !== undefined && this.trackedSessions.has(String(sessionId))) {
-        this.foldTracked(String(sessionId), event)
+    this.replaying = true
+    try {
+      for (const event of events) {
+        // Replay feeds the parent log only — fold its persisted workflow events
+        // through the same tracking logic so the agents view is rebuilt; child
+        // live events arrive via the subscription after resume.
+        if (sessionId !== undefined && this.trackedSessions.has(String(sessionId))) {
+          this.foldTracked(String(sessionId), event)
+        }
+        this.applyEvent(event)
+        this.callbacks.onEvent(event)
       }
-      this.applyEvent(event)
-      this.callbacks.onEvent(event)
+    } finally {
+      this.replaying = false
     }
+  }
+
+  /** Whether `replay()` is currently feeding historical events to listeners. */
+  isReplaying(): boolean {
+    return this.replaying
   }
 
   /** Update incremental stats from one event — one pass over the event only. */
@@ -2551,6 +2578,18 @@ export class DshSessionBridge {
   /** Set the agent preset for the next session creation. */
   setAgentPreset(presetId: string | undefined): void {
     this.agentPreset = presetId
+  }
+
+  /**
+   * Drop the pending selection and its user-pin, so the next create/resume
+   * re-seeds from the composed default. Used by the cold RESUME paths: a
+   * resume must not inherit a route chosen for a NEW session (e.g. the
+   * per-workspace Orchestrator virtual route auto-applied at startup) —
+   * `agents.resume` receives this selection as `agentOptions`.
+   */
+  clearSelection(): void {
+    this.selection = undefined
+    this.selectionUserPinned = false
   }
 
   /** Whether the current session has any turns (blank = preset can be changed). */

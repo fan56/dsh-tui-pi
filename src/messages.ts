@@ -46,6 +46,7 @@ import { buildWelcomeBanner } from './welcome.ts'
 import { formatStartupInfoLines, type StartupSummary } from './startup-info.ts'
 import { t } from './i18n/index.ts'
 import { formatDailyQuote, pickDailyQuote } from './quotes.ts'
+import type { ModelNameGetter } from './model-display.ts'
 import { OrchestratorFinalCardComponent, OrchestratorPhaseCardComponent } from './orchestrator-cards.ts'
 import {
   ORCHESTRATOR_PROVIDER,
@@ -194,6 +195,8 @@ export class TranscriptRenderer {
    * resize relayout) re-renders the same lines at the current width.
    */
   private readonly startupInfo: StartupSummary | undefined
+  /** Synchronous catalog display-name getter shared with dock and inspector. */
+  private readonly getModelName: ModelNameGetter
   /** Incremental Orchestrator state + mounted phase/final card components. */
   private readonly orchestrator = new OrchestratorStateFold()
   private readonly orchestratorCards = new Map<string, OrchestratorPhaseCardComponent>()
@@ -203,11 +206,13 @@ export class TranscriptRenderer {
     theme: TuiTheme,
     requestRender: () => void,
     startupInfo?: StartupSummary,
+    getModelName: ModelNameGetter = () => '',
   ) {
     this.doc = doc
     this.theme = theme
     this.requestRender = requestRender
     this.startupInfo = startupInfo
+    this.getModelName = getModelName
     // The welcome banner is the first operation: render it now (replacing the
     // startup placeholder line startTui added — the banner is the new startup
     // screen) and buffer it as the first replay op, so relayout/setTheme
@@ -236,13 +241,13 @@ export class TranscriptRenderer {
       }
     }
     if (orc.openedCard !== undefined) {
-      const cardComp = new OrchestratorPhaseCardComponent(orc.openedCard, () => this.theme)
+      const cardComp = new OrchestratorPhaseCardComponent(orc.openedCard, () => this.theme, this.getModelName)
       this.orchestratorCards.set(orc.openedCard.key, cardComp)
       this.doc.addChild(cardComp)
       this.doc.addChild(new Spacer(1))
     }
     if (orc.openedFinalCard !== undefined) {
-      const finalComp = new OrchestratorFinalCardComponent(orc.openedFinalCard, () => this.theme)
+      const finalComp = new OrchestratorFinalCardComponent(orc.openedFinalCard, () => this.theme, this.getModelName)
       this.doc.addChild(finalComp)
       this.doc.addChild(new Spacer(1))
     }
