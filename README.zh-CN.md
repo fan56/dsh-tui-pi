@@ -77,7 +77,7 @@ dsh plugin --profile <name> remove @aiwayds/dsh-tui-pi
 - [@aiwayds/dsh-llm-stats](https://github.com/fan56/dsh-llm-stats) —— `/llm-stats` 用量台账。
 - [@aiwayds/dsh-mcp-adapter](https://github.com/fan56/dsh-mcp-adapter) —— 把 MCP 工具 schema 折出每个请求，并提供 `/mcp` 命令（[演示](docs/features/mcp-adapter.md)）。
 - [@aiwayds/dsh-model-sync](https://github.com/fan56/dsh-model-sync) —— pi.dev 模型目录同步进 provider 路由。
-- [@aiwayds/dsh-orchestrator](https://www.npmjs.com/package/@aiwayds/dsh-orchestrator) —— Planner → Executor → Review 多模型协同编排（`/orchestrator`）。
+- [@aiwayds/dsh-orchestrator](https://www.npmjs.com/package/@aiwayds/dsh-orchestrator) —— Planner → Executor → Review 多模型协同编排（`/orchestrator`）。其可选的决策层（`/orchestrator config` → Decision layer）**默认关闭** —— 主开关与三个调用点开关（classify/review/goal）默认全 off，未显式开启前不会发起任何决策调用。
 - [@aiwayds/dsh-subagent-registry](https://github.com/fan56/dsh-subagent-registry) —— 把 `~/.dsh/agents/*.md` 注册成 `use_agent` 子代理。
 - [@aiwayds/dsh-web-search-anysearch](https://github.com/fan56/dsh-web-search-anysearch) —— AnySearch web 搜索 provider。
 

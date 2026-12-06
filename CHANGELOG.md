@@ -4,9 +4,27 @@ All notable changes to dsh-tui-pi are documented here, grouped by release.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/);
 this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [2.42.0] - 2026-12-06
+## [2.43.0] - 2026-12-07
 
 ### Added
+- **Decision layer configuration subpage in `/orchestrator config`.** A new
+  entry row and a dedicated 5-section subpage: master switch, the three
+  independent call-site switches (classify / review / goal), backend & model,
+  review mode & threshold, and key status. The entry row summarizes state as
+  `on|off · backend · n sites`. **The decision layer is OFF by default:** the
+  master switch and all three call-site switches default to off, so no decision
+  calls are made until the user explicitly enables them — the defaults live in
+  `dsh-orchestrator`'s config schema (`decisionEnabled: z.boolean().default(false)`
+  and the same for each call site), and the TUI reads that same source, treating
+  any missing value as off. Read-only profiles can still enter the subpage to
+  browse; under a workspace scope the subpage is read-only with a scope-only
+  hint, because the decision layer is global configuration — saves write only
+  the top-level document. The main config page and the subpage share one overlay
+  content budget so a 24-row terminal never clips the footer, and `FieldPanel`
+  now keeps a cursor-centered scrolling window with a `(start–end/total)` footer
+  hint (fully backward compatible). Tests: `test/orchestrator-decision.test.mjs`
+  (8) plus additions to `test/orchestrator-config.test.mjs` and
+  `test/panels.test.mjs`; four locales gain 43 keys each.
 - **Catalog model names instead of raw model ids on every Orchestrator
   surface.** The dock's right-hand chip, the Planner/Executor phase cards, the
   Final card header and both inspector tabs now resolve the exact route through
@@ -56,6 +74,25 @@ this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   route resolves at most once. Tests: 6 in
   `test/orchestrator-config.test.mjs` and a new
   `test/orchestrator-autosave.test.mjs` (8).
+- **New `dsh-tui.muteModelListing` setting (default `true`) silences the
+  periodic model-listing success line the dsh core paints on raw stderr**
+  (issue #5, new `src/stderr-quiet.ts`). Every refresh cycle (~10 min) the
+  core writes `model listing from … loaded N model(s)` straight to
+  `process.stderr`; in-process that lands as raw bytes over the pi-tui
+  alt-screen frame (it never touches the notice bridge). An idempotent
+  `process.stderr.write` wrapper swallows a write only when its ENTIRE text
+  matches that one success line (both `[llm-deepseek-account]` and
+  `[llm-deepseek-api-key]` tags, LF and CRLF); failure lines, half lines,
+  multi-line blocks and every other byte stream forward unchanged with the
+  original signature and return value. The key is `volatile` (default on):
+  an explicit settings value beats `DSH_TUI_MUTE_MODEL_LISTING`
+  (`0`/`false`/`off` disables, anything else enables) which beats the
+  default. A `/settings` panel commit hot-applies the switch through the
+  existing `settings/document-updated` subscription — no `/reload` or
+  restart required. Documented in README and the bundled
+  `dsh-tui-pi-config` skill (key table + `DSH_TUI_*` env table). Regression
+  tests: `test/stderr-quiet.test.mjs` (10 cases) plus a live document-update
+  flip in `test/theme-settings.test.mjs`.
 
 ### Fixed
 - **Closed Orchestrator phase cards render their last reply as real Markdown.**
@@ -86,6 +123,41 @@ this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   reply, `done` record with no summary backfilling the Final card,
   plugin-supplied replies capped to 12/4000, open card still one line, GFM
   table within 80 columns).
+- **The external widget dock no longer touches the filesystem while
+  rendering.** `ExternalWidgetFile.render()` re-scanned
+  `$DSH_HOME/tui-widgets` on EVERY frame — `readdirSync` plus a `statSync`
+  per `<plugin>.<pid>.lines`, with an empty directory re-read endlessly
+  because the cache was keyed on a mtime that never existed. The render path
+  is now IO-free by contract (iron rule 1): it paints a cached snapshot and
+  performs no filesystem call at all, empty directory or not. A directory
+  `fs.watch` (50ms debounce, `unref`'d) refreshes that snapshot off the
+  render path. A stat-only fallback poll (2s) covers what a watcher cannot:
+  the widgets directory being created after mount, a watcher the platform
+  dropped, and a directory removed or swapped under us. The poll always
+  fingerprints every own-pid `*.lines` (plus the directory inode): an
+  in-place content rewrite does not move the directory's mtime, and the
+  inode is not a liveness signal either — Linux frees a removed
+  directory's inode for immediate reuse, so a re-created directory can
+  carry the same number while the old watch is dead. The watcher is a
+  latency optimisation on top (50ms vs 2s), never the source of truth; an
+  inode change merely lets a dead handle be swapped for a live one early.
+  Refresh is signature-based (`<name>@<mtimeMs>@<size>@<ctimeMs>` per file),
+  so a repaint fires only when a row actually changed, an unchanged rewrite
+  is silent, and a rewrite is still seen inside one mtime tick on a
+  coarse-granularity filesystem when its size changed (a same-size,
+  same-tick rewrite is below the resolution of every stat field). Rows are clipped through `clipToWidth` instead
+  of a bare `String.length` slice, so CJK/emoji widget lines are no longer
+  cut mid-glyph (iron rule 3); the writer contract is plain text, styling is
+  the dock's business. The Alt+W cycle signal now writes through
+  `tuiWidgetsDir()` instead of a hardcoded `~/.dsh` path, so `$DSH_HOME` is
+  honoured. `dispose()` closes the watcher and the poll timer (`/reload`,
+  TUI teardown). Regression tests: `test/external-widget-file.test.mjs`
+  (15 cases, including a monkeypatched-fs proof that 100 renders over both
+  an empty and a populated snapshot issue zero readdir/read/stat calls, a
+  positive control that proves the counter harness is not blind, and the
+  lost-watcher / dead-watcher-with-unchanged-inode /
+  removed-and-recreated-directory / swapped-directory / stale-inode /
+  coarse-mtime cases above).
 
 ## [2.41.0] - 2026-12-06
 
@@ -136,66 +208,6 @@ this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - **External rows do not consume the local subagent capacity quota.** They are
   exposed through `getExternalChildren()` and stay out of the panel's local
   `maxAgents` guard. Documented in README (EN + zh-CN).
-
-## [Unreleased]
-
-### Added
-- **New `dsh-tui.muteModelListing` setting (default `true`) silences the
-  periodic model-listing success line the dsh core paints on raw stderr**
-  (issue #5, new `src/stderr-quiet.ts`). Every refresh cycle (~10 min) the
-  core writes `model listing from … loaded N model(s)` straight to
-  `process.stderr`; in-process that lands as raw bytes over the pi-tui
-  alt-screen frame (it never touches the notice bridge). An idempotent
-  `process.stderr.write` wrapper swallows a write only when its ENTIRE text
-  matches that one success line (both `[llm-deepseek-account]` and
-  `[llm-deepseek-api-key]` tags, LF and CRLF); failure lines, half lines,
-  multi-line blocks and every other byte stream forward unchanged with the
-  original signature and return value. The key is `volatile` (default on):
-  an explicit settings value beats `DSH_TUI_MUTE_MODEL_LISTING`
-  (`0`/`false`/`off` disables, anything else enables) which beats the
-  default. A `/settings` panel commit hot-applies the switch through the
-  existing `settings/document-updated` subscription — no `/reload` or
-  restart required. Documented in README and the bundled
-  `dsh-tui-pi-config` skill (key table + `DSH_TUI_*` env table). Regression
-  tests: `test/stderr-quiet.test.mjs` (10 cases) plus a live document-update
-  flip in `test/theme-settings.test.mjs`.
-
-### Fixed
-- **The external widget dock no longer touches the filesystem while
-  rendering.** `ExternalWidgetFile.render()` re-scanned
-  `$DSH_HOME/tui-widgets` on EVERY frame — `readdirSync` plus a `statSync`
-  per `<plugin>.<pid>.lines`, with an empty directory re-read endlessly
-  because the cache was keyed on a mtime that never existed. The render path
-  is now IO-free by contract (iron rule 1): it paints a cached snapshot and
-  performs no filesystem call at all, empty directory or not. A directory
-  `fs.watch` (50ms debounce, `unref`'d) refreshes that snapshot off the
-  render path. A stat-only fallback poll (2s) covers what a watcher cannot:
-  the widgets directory being created after mount, a watcher the platform
-  dropped, and a directory removed or swapped under us. The poll always
-  fingerprints every own-pid `*.lines` (plus the directory inode): an
-  in-place content rewrite does not move the directory's mtime, and the
-  inode is not a liveness signal either — Linux frees a removed
-  directory's inode for immediate reuse, so a re-created directory can
-  carry the same number while the old watch is dead. The watcher is a
-  latency optimisation on top (50ms vs 2s), never the source of truth; an
-  inode change merely lets a dead handle be swapped for a live one early.
-  Refresh is signature-based (`<name>@<mtimeMs>@<size>@<ctimeMs>` per file),
-  so a repaint fires only when a row actually changed, an unchanged rewrite
-  is silent, and a rewrite is still seen inside one mtime tick on a
-  coarse-granularity filesystem when its size changed (a same-size,
-  same-tick rewrite is below the resolution of every stat field). Rows are clipped through `clipToWidth` instead
-  of a bare `String.length` slice, so CJK/emoji widget lines are no longer
-  cut mid-glyph (iron rule 3); the writer contract is plain text, styling is
-  the dock's business. The Alt+W cycle signal now writes through
-  `tuiWidgetsDir()` instead of a hardcoded `~/.dsh` path, so `$DSH_HOME` is
-  honoured. `dispose()` closes the watcher and the poll timer (`/reload`,
-  TUI teardown). Regression tests: `test/external-widget-file.test.mjs`
-  (15 cases, including a monkeypatched-fs proof that 100 renders over both
-  an empty and a populated snapshot issue zero readdir/read/stat calls, a
-  positive control that proves the counter harness is not blind, and the
-  lost-watcher / dead-watcher-with-unchanged-inode /
-  removed-and-recreated-directory / swapped-directory / stale-inode /
-  coarse-mtime cases above).
 
 ## [2.38.2] - 2026-11-19
 
