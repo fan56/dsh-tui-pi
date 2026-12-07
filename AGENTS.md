@@ -285,7 +285,7 @@ docs/features/themes.md.
 ## Quality gates
 
 - `pnpm check` (tsc --noEmit) must stay 0 errors.
-- `pnpm test` runs **1630 tests** across 102 test files (per-file totals
+- `pnpm test` runs **1635 tests** across 102 test files (per-file totals
   below; verify after any new logic is added and update if numbers
   move. New pure logic → new test file under `test/` against built
   `lib/` (`node --test`, pretest builds). Update the totals and the
@@ -307,7 +307,7 @@ docs/features/themes.md.
   - live 39 + history-viewer 33 + session-reconcile 33 + keymap 31 + model-profiles 31 + clipboard 26 + usage 26 + pending-echo 26 +
   - login 25 + ask-user-timeout 24 + log-repair 24 + panels 26 + skills-manager 24 + startup-info 24 +
     preset 22 + steer-flow 22 + theme 22 + model-list 21 +
-  - messages 20 + settings 21 + welcome 18 + provider-catalog 17 + agent-runtime 16 + hotkeys 16 + theme-canvas 16 + theme-settings 16 +
+  - messages 20 + settings 21 + welcome 18 + provider-catalog 17 + agent-runtime 19 + hotkeys 16 + theme-canvas 16 + theme-settings 16 + agents 13 +
   - text 15 + theme-registry 15 + external-widget-file 15 + agent-manager 14 + history 13 + footer-hints 13 +
     stop-dialog 12 + session-ch-cache 12 + image-blocks 12 + custom-provider 12 +
   - theme-switch 11 + preset-dialog 11 + preflight-projcache 12 + frame 11 +

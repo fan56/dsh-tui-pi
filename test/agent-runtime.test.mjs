@@ -25,6 +25,10 @@ import {
   agentEditTarget,
   commitAgentModelEdit,
   composeAgentValuesFromDoc,
+  extractAgentSwitches,
+  normalizeAgentSwitch,
+  planAgentSwitchOps,
+  resolveEffectiveAgentValues,
 } from '../lib/agent-runtime.js'
 import {
   PROFILE_PIN_FILE,
@@ -312,4 +316,113 @@ test('commitAgentModelEdit: the doc directory is created when pinned and the sto
   } finally {
     cleanup()
   }
+})
+
+test('normalizeAgentSwitch & extractAgentSwitches validate entries and ignore agy', () => {
+  assert.deepEqual(normalizeAgentSwitch({ model: ' openai/gpt-5.4 ', thinking: 'high' }, 'oldfox'), {
+    model: 'openai/gpt-5.4',
+    thinking: 'high',
+  })
+  assert.deepEqual(normalizeAgentSwitch({ model: 'bare-model', thinking: 'xhigh' }, 'oldfox'), {
+    thinking: 'xhigh',
+  })
+  assert.deepEqual(normalizeAgentSwitch({ model: 'openai/gpt-5', thinking: 'bogus' }, 'oldfox'), {
+    model: 'openai/gpt-5',
+  })
+  assert.equal(normalizeAgentSwitch({ model: 'openai/gpt-5', thinking: 'high' }, 'agy'), null)
+
+  assert.deepEqual(
+    extractAgentSwitches({
+      ' oldfox ': { model: 'anthropic/claude-sonnet-4' },
+      agy: { model: 'openai/gpt-5' },
+      broken: { model: 'bad', thinking: 'nope' },
+    }),
+    {
+      oldfox: { model: 'anthropic/claude-sonnet-4' },
+    },
+  )
+})
+
+test('resolveEffectiveAgentValues enforces switch > profile > frontmatter > inherit precedence and sources', () => {
+  const { home, docPath, cleanup } = tempDshHome()
+  try {
+    pinEditor(home, 'work')
+    const doc = docWithAgents({
+      oldfox: { model: 'work/profile-model', thinking: 'medium' },
+      workhorse: { model: 'work/wh-model' },
+    })
+    assert.equal(saveModelProfiles(docPath, doc), undefined)
+
+    // Switch overrides profile model while thinking falls through to profile.
+    assert.deepEqual(
+      resolveEffectiveAgentValues(
+        'oldfox',
+        { model: 'front/m1', thinking: 'low' },
+        { oldfox: { model: 'openai/gpt-5.4' } },
+        { startDir: home, doc },
+      ),
+      {
+        model: 'openai/gpt-5.4',
+        thinking: 'medium',
+        modelSource: 'switch',
+        thinkingSource: 'profile',
+        pin: 'work',
+      },
+    )
+
+    // No switch for workhorse: profile model + frontmatter thinking.
+    assert.deepEqual(
+      resolveEffectiveAgentValues(
+        'workhorse',
+        { model: 'front/m1', thinking: 'high' },
+        { oldfox: { model: 'openai/gpt-5.4' } },
+        { startDir: home, doc },
+      ),
+      {
+        model: 'work/wh-model',
+        thinking: 'high',
+        modelSource: 'profile',
+        thinkingSource: 'frontmatter',
+        pin: 'work',
+      },
+    )
+
+    // Inherit when neither switch, profile, nor frontmatter defines values.
+    assert.deepEqual(
+      resolveEffectiveAgentValues('planner', {}, {}, { startDir: home, doc }),
+      {
+        modelSource: 'inherit',
+        thinkingSource: 'inherit',
+        pin: 'work',
+      },
+    )
+  } finally {
+    cleanup()
+  }
+})
+
+test('planAgentSwitchOps preserves siblings, deletes null keys, and prunes empty agent entries', () => {
+  const current = {
+    oldfox: { model: 'openai/gpt-5', thinking: 'high' },
+    workhorse: { model: 'anthropic/claude-sonnet-4' },
+  }
+  assert.deepEqual(planAgentSwitchOps('oldfox', { thinking: null }, current), [
+    {
+      op: 'set',
+      path: ['agentSwitches'],
+      value: {
+        oldfox: { model: 'openai/gpt-5' },
+        workhorse: { model: 'anthropic/claude-sonnet-4' },
+      },
+    },
+  ])
+  assert.deepEqual(planAgentSwitchOps('oldfox', { model: null, thinking: null }, current), [
+    {
+      op: 'set',
+      path: ['agentSwitches'],
+      value: {
+        workhorse: { model: 'anthropic/claude-sonnet-4' },
+      },
+    },
+  ])
 })

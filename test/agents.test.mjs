@@ -20,6 +20,7 @@ import {
   openAgentManager,
   readSubagentRegistryState,
   setAgentEnabled,
+  setAgentSwitch,
   setAgyBackground,
   setAgyModel,
   setAgyThinking,
@@ -46,6 +47,7 @@ function makeRegistryContext(initialValue = {}, options = {}) {
     conflictOnce = false,
     conflictAlways = false,
     conflictInjectedDisabled,
+    conflictInjectedSwitches,
     hostError,
     exposeService = true,
   } = options
@@ -70,6 +72,9 @@ function makeRegistryContext(initialValue = {}, options = {}) {
         if (remainingConflicts > 0) remainingConflicts--
         if (Array.isArray(conflictInjectedDisabled)) {
           state = { ...state, disabledAgents: [...conflictInjectedDisabled] }
+        }
+        if (conflictInjectedSwitches !== undefined) {
+          state = { ...state, agentSwitches: clone(conflictInjectedSwitches) }
         }
         revision += 1
         throw new SettingsConflictError('stale revision')
@@ -200,6 +205,7 @@ test('readSubagentRegistryState: absent service / absent ns / normal / null agyT
     agyModel: '',
     agyThinking: '',
     agyBackground: true,
+    agentSwitches: {},
   })
 
   const noNs = makeRegistryContext({}, { includeNamespace: false })
@@ -211,6 +217,10 @@ test('readSubagentRegistryState: absent service / absent ns / normal / null agyT
     agyModel: ' gemini-4-neon ',
     agyThinking: null,
     agyBackground: false,
+    agentSwitches: {
+      oldfox: { model: 'openai/gpt-5.4', thinking: 'high' },
+      agy: { model: 'ignored/model' },
+    },
   }, { writable: false, initialRevision: 7 })
   assert.deepEqual(readSubagentRegistryState(populated.ctx), {
     available: true,
@@ -221,6 +231,9 @@ test('readSubagentRegistryState: absent service / absent ns / normal / null agyT
     agyModel: 'gemini-4-neon',
     agyThinking: '',
     agyBackground: false,
+    agentSwitches: {
+      oldfox: { model: 'openai/gpt-5.4', thinking: 'high' },
+    },
   })
 })
 
@@ -289,9 +302,50 @@ test('registry mutators: file toggle, external agy atomic toggle, conflict merge
   const ro = makeRegistryContext({}, { writable: false })
   assert.equal((await setAgentEnabled(ro.ctx, 'oldfox', false)).ok, false)
   assert.equal(ro.calls.length, 0)
+  assert.equal((await setAgentSwitch(ro.ctx, 'oldfox', { model: 'openai/gpt-5' })).ok, false)
+  assert.equal(ro.calls.length, 0)
   const unavail = makeRegistryContext({}, { includeNamespace: false })
   assert.equal((await setAgentEnabled(unavail.ctx, 'oldfox', false)).ok, false)
   assert.equal(unavail.calls.length, 0)
+  assert.equal((await setAgentSwitch(unavail.ctx, 'oldfox', { model: 'openai/gpt-5' })).ok, false)
+  assert.equal(unavail.calls.length, 0)
+})
+
+test('setAgentSwitch: writes atomically, clears thinking without dropping model, preserves siblings, and retries conflict', async () => {
+  const swHarness = makeRegistryContext({
+    agentSwitches: { workhorse: { model: 'anthropic/claude-sonnet-4' } },
+  })
+  const w1 = await setAgentSwitch(swHarness.ctx, 'oldfox', { model: 'openai/gpt-5.4', thinking: 'high' })
+  assert.equal(w1.ok, true)
+  assert.deepEqual(swHarness.getState().agentSwitches, {
+    workhorse: { model: 'anthropic/claude-sonnet-4' },
+    oldfox: { model: 'openai/gpt-5.4', thinking: 'high' },
+  })
+
+  const w2 = await setAgentSwitch(swHarness.ctx, 'oldfox', { thinking: null })
+  assert.equal(w2.ok, true)
+  assert.deepEqual(swHarness.getState().agentSwitches, {
+    workhorse: { model: 'anthropic/claude-sonnet-4' },
+    oldfox: { model: 'openai/gpt-5.4' },
+  })
+
+  const conflictSw = makeRegistryContext(
+    { agentSwitches: { oldfox: { model: 'openai/gpt-5.4' } } },
+    {
+      conflictOnce: true,
+      conflictInjectedSwitches: {
+        oldfox: { model: 'openai/gpt-5.4' },
+        workhorse: { model: 'google/gemini-2.5-pro', thinking: 'medium' },
+      },
+    },
+  )
+  const w3 = await setAgentSwitch(conflictSw.ctx, 'oldfox', { thinking: 'low' })
+  assert.equal(w3.ok, true)
+  assert.equal(conflictSw.calls.length, 2)
+  assert.deepEqual(conflictSw.getState().agentSwitches, {
+    oldfox: { model: 'openai/gpt-5.4', thinking: 'low' },
+    workhorse: { model: 'google/gemini-2.5-pro', thinking: 'medium' },
+  })
 })
 
 // ----------------------------------------- interactive openAgentManager tests --
@@ -560,6 +614,41 @@ test('interactive: degrades honestly when registry is absent or read-only, and p
     assert.match(reopened, /● on\s+│ agy \[ext\]\s+│ gemini-4-neon/)
     await second.press('\x1b')
     await ps
+  })
+})
+
+test('interactive: agentSwitches override frontmatter, show source labels, and refuse edits without fallback when unavailable', async () => {
+  await withTempHome({ 'oldfox.md': OLDFOX_MD }, async ({ agentsPath }) => {
+    const mdBefore = readFileSync(join(agentsPath, 'oldfox.md'), 'utf8')
+    const harness = makeRegistryContext({
+      disabledAgents: [],
+      agentSwitches: { oldfox: { model: 'openai/gpt-5.4', thinking: 'high' } },
+    })
+    const fake = makeFakeTui()
+    const p = openAgentManager(harness.ctx, fake.tui, darkTheme, fake.restoreFocus, 'oldfox')
+    await fake.press('\r')
+    const switchedFields = fake.render(120)
+    assert.match(switchedFields, /model\s+│ ✎ openai\/gpt-5\.4 \[switch\]/)
+    assert.match(switchedFields, /thinking\s+│ ✎ high \[switch\]/)
+    assert.match(switchedFields, /agentSwitches/)
+    await fake.press('\x1b')
+    await fake.press('\x1b')
+    await p
+
+    // When registry settings are unavailable, pressing m/t refuses honestly without touching .md
+    const noReg = makeRegistryContext({}, { includeNamespace: false })
+    const fakeNoReg = makeFakeTui()
+    const p2 = openAgentManager(noReg.ctx, fakeNoReg.tui, darkTheme, fakeNoReg.restoreFocus, 'oldfox')
+    await fakeNoReg.press('\r')
+    const unavailFields = fakeNoReg.render(120)
+    assert.match(unavailFields, /model\s+│ deepseek\/deepseek-chat \[frontmatter\]/)
+    assert.equal(/model\s+│ ✎/.test(unavailFields), false)
+    await fakeNoReg.press('m')
+    assert.match(fakeNoReg.render(120), /✘ host settings do not expose dsh-subagent-registry/)
+    assert.equal(readFileSync(join(agentsPath, 'oldfox.md'), 'utf8'), mdBefore)
+    await fakeNoReg.press('\x1b')
+    await fakeNoReg.press('\x1b')
+    await p2
   })
 })
 

@@ -28,6 +28,7 @@
  * file's frontmatter, the pre-profile baseline behavior.
  */
 
+import type { SettingsPathOp } from '@deepseek-ai/dsh-settings'
 import { dshHome } from './append-system.ts'
 import { agentsDir } from './agent-manager.ts'
 import {
@@ -102,6 +103,143 @@ export function registryContractAvailable(): boolean {
 
 /** The reasoning-effort ids the host accepts (mirrors the registry's THINKING_LEVELS). */
 const THINKING_LEVELS = ['off', 'low', 'medium', 'high', 'max'] as const
+
+/** Authoritative thinking levels accepted by `dsh-subagent-registry.agentSwitches`. */
+export const AGENT_SWITCH_THINKING_LEVELS = ['off', 'low', 'medium', 'high', 'xhigh', 'max'] as const
+const AGENT_SWITCH_THINKING_SET = new Set<string>(AGENT_SWITCH_THINKING_LEVELS)
+
+/** Where an agent's displayed model or thinking value originates. */
+export type AgentValueSource = 'switch' | 'profile' | 'frontmatter' | 'inherit'
+
+/** One agent's inline override entry in `dsh-subagent-registry.agentSwitches`. */
+export interface AgentSwitchEntry {
+  model?: string
+  thinking?: string
+}
+
+/** Composed effective values plus per-field source attribution for UI display. */
+export interface EffectiveAgentValues extends AgentRuntimeValues {
+  modelSource: AgentValueSource
+  thinkingSource: AgentValueSource
+  pin?: string
+}
+
+/** Match splitModel's first-slash convention while requiring non-empty provider & modelId. */
+export function completeModel(value: unknown): string | undefined {
+  if (typeof value !== 'string') return undefined
+  const trimmed = value.trim()
+  if (trimmed === '') return undefined
+  const slash = trimmed.indexOf('/')
+  if (slash <= 0 || slash === trimmed.length - 1) return undefined
+  const provider = trimmed.slice(0, slash).trim()
+  const modelId = trimmed.slice(slash + 1).trim()
+  return provider === '' || modelId === '' ? undefined : `${provider}/${modelId}`
+}
+
+/** Normalize one `dsh-subagent-registry.agentSwitches` entry (mirrors `lib/agent-switches.js`). */
+export function normalizeAgentSwitch(raw: unknown, agentName?: string): AgentSwitchEntry | null {
+  if (typeof agentName === 'string' && agentName.trim() === 'agy') return null
+  if (raw === null || typeof raw !== 'object' || Array.isArray(raw)) return null
+  const rec = raw as Record<string, unknown>
+  const model = completeModel(rec.model)
+  const thinkingRaw = typeof rec.thinking === 'string' ? rec.thinking.trim() : ''
+  const thinking = AGENT_SWITCH_THINKING_SET.has(thinkingRaw) ? thinkingRaw : undefined
+  if (model === undefined && thinking === undefined) return null
+  return {
+    ...(model !== undefined ? { model } : {}),
+    ...(thinking !== undefined ? { thinking } : {}),
+  }
+}
+
+/** Extract and normalize all valid entries from raw `dsh-subagent-registry.agentSwitches`. */
+export function extractAgentSwitches(raw: unknown): Record<string, AgentSwitchEntry> {
+  const out: Record<string, AgentSwitchEntry> = {}
+  if (raw === null || typeof raw !== 'object' || Array.isArray(raw)) return out
+  for (const [key, val] of Object.entries(raw as Record<string, unknown>)) {
+    const name = key.trim()
+    if (name === '') continue
+    const entry = normalizeAgentSwitch(val, name)
+    if (entry !== null) out[name] = entry
+  }
+  return out
+}
+
+/**
+ * Resolve runtime-effective agent model & thinking with full precedence:
+ * `agentSwitches > pinned model-profiles.json > frontmatter > inherit`.
+ */
+export function resolveEffectiveAgentValues(
+  agentName: string,
+  base: AgentRuntimeBase,
+  switches: Record<string, AgentSwitchEntry> | undefined,
+  opts: { startDir?: string; home?: string; doc?: ModelProfilesDoc } = {},
+): EffectiveAgentValues {
+  const startDir = opts.startDir ?? process.cwd()
+  const doc = opts.doc ?? loadModelProfiles(modelProfilesPath(opts.home ?? dshHome()))
+  const effective: EffectiveAgentValues = { modelSource: 'inherit', thinkingSource: 'inherit' }
+  if (typeof base.model === 'string' && base.model !== '') {
+    effective.model = base.model
+    effective.modelSource = 'frontmatter'
+  }
+  if (typeof base.thinking === 'string' && AGENT_SWITCH_THINKING_SET.has(base.thinking)) {
+    effective.thinking = base.thinking
+    effective.thinkingSource = 'frontmatter'
+  }
+  const profile = resolvePinnedProfile(doc, startDir)
+  if (profile !== undefined) {
+    effective.pin = profile.name
+    const entry = profile.agents[agentName]
+    if (entry !== undefined) {
+      if (entry.model !== undefined && entry.model !== '') {
+        effective.model = entry.model
+        effective.modelSource = 'profile'
+      }
+      if (entry.thinking !== undefined && AGENT_SWITCH_THINKING_SET.has(entry.thinking)) {
+        effective.thinking = entry.thinking
+        effective.thinkingSource = 'profile'
+      }
+    }
+  }
+  const sw = normalizeAgentSwitch(switches?.[agentName], agentName)
+  if (sw !== null) {
+    if (sw.model !== undefined) {
+      effective.model = sw.model
+      effective.modelSource = 'switch'
+    }
+    if (sw.thinking !== undefined) {
+      effective.thinking = sw.thinking
+      effective.thinkingSource = 'switch'
+    }
+  }
+  return effective
+}
+
+/**
+ * Plan atomic `settings.mutate` ops to update one agent's entry in
+ * `dsh-subagent-registry.agentSwitches` (mirrors `lib/presets-rpc.js`).
+ */
+export function planAgentSwitchOps(
+  agentName: string,
+  patch: AgentEditPayload,
+  currentSwitches: Record<string, AgentSwitchEntry>,
+): SettingsPathOp[] {
+  const next: Record<string, AgentSwitchEntry> = {}
+  for (const [key, entry] of Object.entries(currentSwitches)) {
+    next[key] = { ...entry }
+  }
+  const updated: AgentSwitchEntry = { ...(next[agentName] ?? {}) }
+  if (patch.model !== undefined) {
+    if (patch.model === null || patch.model === '') delete updated.model
+    else updated.model = patch.model
+  }
+  if (patch.thinking !== undefined) {
+    if (patch.thinking === null || patch.thinking === '') delete updated.thinking
+    else updated.thinking = patch.thinking
+  }
+  if (updated.model === undefined && updated.thinking === undefined) delete next[agentName]
+  else next[agentName] = updated
+  return [{ op: 'set', path: ['agentSwitches'], value: next }]
+}
 
 /**
  * Pure composition: frontmatter baseline ⊕ pinned profile overrides,
