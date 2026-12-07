@@ -4,6 +4,20 @@ All notable changes to dsh-tui-pi are documented here, grouped by release.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/);
 this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.43.1] - 2026-12-07
+
+### Fixed
+- **Persist `/agents` model and thinking edits to host `dsh-subagent-registry.agentSwitches`.**
+  Runtime agent resolution applies `agentSwitches > model-profiles.json > frontmatter`,
+  so saving to `model-profiles.json` or agent markdown frontmatter was silently
+  overridden whenever a profile configured `agentSwitches`. `/agents` now resolves
+  and displays runtime-effective values with `[switch]` / `[profile: ...]` /
+  `[frontmatter]` source labels, writes edits atomically to host
+  `dsh-subagent-registry.agentSwitches` via `settings.mutate` (retrying on
+  `SettingsConflictError`), and refuses honestly when host settings are unavailable
+  or read-only without falling back to `model-profiles.json` or frontmatter.
+  Tests: `test/agent-runtime.test.mjs`, `test/agents.test.mjs`, `test/i18n.test.mjs`.
+
 ## [2.43.0] - 2026-12-07
 
 ### Added

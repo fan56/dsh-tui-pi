@@ -57,10 +57,13 @@ import {
   type AgentMeta,
 } from './agent-manager.ts'
 import {
-  agentEditTarget,
-  commitAgentModelEdit,
-  composeAgentValues,
-  type AgentRuntimeValues,
+  extractAgentSwitches,
+  planAgentSwitchOps,
+  resolveEffectiveAgentValues,
+  type AgentEditPayload,
+  type AgentSwitchEntry,
+  type AgentValueSource,
+  type EffectiveAgentValues,
 } from './agent-runtime.ts'
 import { EditField, type ParseOutcome } from './settings.ts'
 import type { SubagentPolicyStats } from './subagent-policy.ts'
@@ -164,6 +167,7 @@ export interface SubagentRegistryState {
   agyModel: string
   agyThinking: string
   agyBackground: boolean
+  agentSwitches: Record<string, AgentSwitchEntry>
 }
 
 /** Result of mutating `dsh-subagent-registry` settings. */
@@ -207,6 +211,7 @@ export function readSubagentRegistryState(ctx: Context): SubagentRegistryState {
       agyModel: '',
       agyThinking: '',
       agyBackground: true,
+      agentSwitches: {},
     }
   }
   const v = descriptor.value !== null && typeof descriptor.value === 'object'
@@ -223,6 +228,7 @@ export function readSubagentRegistryState(ctx: Context): SubagentRegistryState {
     agyModel: typeof v.agyModel === 'string' ? v.agyModel.trim() : '',
     agyThinking,
     agyBackground: typeof v.agyBackground === 'boolean' ? v.agyBackground : true,
+    agentSwitches: extractAgentSwitches(v.agentSwitches),
   }
 }
 
@@ -314,6 +320,15 @@ export async function setAgyBackground(ctx: Context, background: boolean): Promi
   return mutateSubagentRegistry(ctx, () => [{ op: 'set', path: ['agyBackground'], value: background }])
 }
 
+/** Persist per-agent model/thinking overrides to host `dsh-subagent-registry.agentSwitches`. */
+export async function setAgentSwitch(
+  ctx: Context,
+  name: string,
+  patch: AgentEditPayload,
+): Promise<RegistryMutateResult> {
+  return mutateSubagentRegistry(ctx, state => planAgentSwitchOps(name, patch, state.agentSwitches))
+}
+
 /** Unified `/agents` table row: markdown file or built-in external `agy`. */
 type AgentListItem =
   | { kind: 'file'; file: AgentFile }
@@ -362,10 +377,25 @@ function formatEnabledState(enabled: boolean | undefined): string {
   return enabled ? t('agentsmg.state.on') : t('agentsmg.state.off')
 }
 
-/** Cell text for one agent table row, model column COMPOSED (baseline ⊕
- *  pinned-profile overrides — what a spawned agent actually gets). */
+/** Format an effective model/thinking field value with its precedence source tag. */
+function formatFieldWithSource(
+  value: string,
+  source: AgentValueSource,
+  pin: string | undefined,
+): string {
+  if (source === 'switch') return t('agentsmg.source.switch', { value })
+  if (source === 'profile') {
+    return pin !== undefined
+      ? t('agentsmg.source.profile', { value, name: pin })
+      : t('agentsmg.source.profileUnnamed', { value })
+  }
+  if (source === 'frontmatter') return t('agentsmg.source.frontmatter', { value })
+  return value
+}
+
+/** Cell text for one agent table row, model column runtime-effective (`switch > profile > frontmatter`). */
 function agentCellFor(
-  effective: ReadonlyMap<string, AgentRuntimeValues>,
+  effective: ReadonlyMap<string, EffectiveAgentValues>,
   registry: SubagentRegistryState,
 ): (item: AgentListItem, column: { key: string }) => string {
   return (item, column) => {
@@ -538,25 +568,22 @@ export async function openAgentManager(
   const { agents, broken } = listAgentFiles(dir)
 
   const cwd = process.cwd()
-  /** Where model/think edits land in this workspace (decided at open; the
-   *  commit rechecks against the same store, so the two cannot diverge). */
-  const editTarget = agentEditTarget({ startDir: cwd })
-  /** Composed runtime value per agent (baseline ⊕ pinned profile), resolved
+  let registry = readSubagentRegistryState(ctx)
+  /** Effective runtime value per agent (`switch > profile > frontmatter`), resolved
    *  on open and after each edit — never inside a render callback (iron
    *  rule 1: no I/O in render). */
-  const effective: Map<string, AgentRuntimeValues> = new Map()
+  const effective: Map<string, EffectiveAgentValues> = new Map()
   const refreshEffective = (): void => {
     effective.clear()
+    const switches = registry.available ? registry.agentSwitches : undefined
     for (const agent of agents) {
-      effective.set(agent.meta.name, composeAgentValues(agent.meta.name, {
+      effective.set(agent.meta.name, resolveEffectiveAgentValues(agent.meta.name, {
         model: agent.meta.model ?? null,
         thinking: agent.meta.thinking ?? null,
-      }, { startDir: cwd }))
+      }, switches, { startDir: cwd }))
     }
   }
   refreshEffective()
-
-  let registry = readSubagentRegistryState(ctx)
   // Any user-owned `agy.md` (valid OR broken) shadows the built-in external `agy` row.
   const hasUserAgyFile =
     agents.some(agent => agent.meta.name === AGY_AGENT_NAME) ||
@@ -591,6 +618,7 @@ export async function openAgentManager(
 
     const showTable = (focusName?: string): void => {
       registry = readSubagentRegistryState(ctx)
+      refreshEffective()
       const targetName = focusName ?? pendingPreselect
       pendingPreselect = undefined
       const preselectIndex = targetName === undefined
@@ -666,6 +694,7 @@ export async function openAgentManager(
 
     const showFields = (agent: AgentFile, preselectField?: number): void => {
       registry = readSubagentRegistryState(ctx)
+      refreshEffective()
       const meta = agent.meta
       const eff = effective.get(meta.name)
       const enabled = registry.available ? !registry.disabledAgents.includes(meta.name) : undefined
@@ -674,14 +703,24 @@ export async function openAgentManager(
         : enabled ? t('agentsmg.state.on') : t('agentsmg.state.off')
       const content = (meta.description ?? t('agentsmg.noDescription')).split('\n')
       content.push(
-        editTarget.kind === 'profile'
-          ? t('agentsmg.target.profile', { name: editTarget.name })
-          : t('agentsmg.target.frontmatter'),
+        registry.available
+          ? t('agentsmg.target.switch')
+          : t('agentsmg.target.switchUnavailable'),
       )
+      if (registry.available && !registry.writable) {
+        content.push(t('agentsmg.error.registryReadOnly'))
+      }
+      const canMutateRegistry = registry.available && registry.writable
+      const modelValue = eff?.model !== undefined
+        ? formatFieldWithSource(eff.model, eff.modelSource, eff.pin)
+        : t('agentsmg.inheritDefault')
+      const thinkingValue = eff?.thinking !== undefined
+        ? formatFieldWithSource(eff.thinking, eff.thinkingSource, eff.pin)
+        : t('agentsmg.inherit')
       const fields = [
-        { key: 'enabled', value: enabledValue, editable: registry.available && registry.writable },
-        { key: 'model', value: eff?.model ?? t('agentsmg.inheritDefault'), editable: true },
-        { key: 'thinking', value: eff?.thinking ?? t('agentsmg.inherit'), editable: true },
+        { key: 'enabled', value: enabledValue, editable: canMutateRegistry },
+        { key: 'model', value: modelValue, editable: canMutateRegistry },
+        { key: 'thinking', value: thinkingValue, editable: canMutateRegistry },
         { key: 'deep', value: String(meta.deep), editable: true },
       ]
       const toggleFileEnabled = async (): Promise<void> => {
@@ -905,49 +944,72 @@ export async function openAgentManager(
     }
 
     const changeModel = async (agent: AgentFile): Promise<void> => {
+      registry = readSubagentRegistryState(ctx)
+      if (!registry.available) {
+        detailStatus = `✘ ${t('agentsmg.error.registryUnavailable')}`
+        showFields(agent, 1)
+        return
+      }
+      if (!registry.writable) {
+        detailStatus = `✘ ${t('agentsmg.error.registryReadOnly')}`
+        showFields(agent, 1)
+        return
+      }
       const picked = await pickAgentModel(ctx, tui, theme, effectiveMeta(agent), host)
       if (picked === undefined) {
-        showFields(agent)
+        showFields(agent, 1)
         return
       }
-      const result = commitAgentModelEdit(agent.meta.name, agent.path, {
+      const result = await setAgentSwitch(ctx, agent.meta.name, {
         model: picked.model,
         thinking: picked.thinking,
-      }, { startDir: cwd })
-      if (result.error !== undefined) {
+      })
+      if (!result.ok) {
         detailStatus = `✘ ${result.error}`
-        showFields(agent)
+        showFields(agent, 1)
         return
       }
-      if (result.target.kind === 'frontmatter') {
-        agent.meta.model = picked.model
-        agent.meta.thinking = picked.thinking ?? undefined
-      }
+      registry = result.state
       refreshEffective()
-      if (!changed.includes(agent.meta.name)) changed.push(agent.meta.name)
+      recordChanged(agent.meta.name)
       const thinkText = picked.thinking !== null ? t('agentsmg.thinkSuffix', { effort: picked.thinking }) : ''
-      const scopeNote = result.target.kind === 'profile' ? t('agentsmg.scopeNote', { name: result.target.name }) : ''
-      detailStatus = t('agentsmg.savedModel', { name: agent.meta.name, model: picked.model, think: thinkText, scope: scopeNote })
-      showFields(agent)
+      detailStatus = t('agentsmg.savedModel', {
+        name: agent.meta.name,
+        model: picked.model,
+        think: thinkText,
+        scope: t('agentsmg.scopeNoteSwitch'),
+      })
+      showFields(agent, 1)
     }
 
     const changeThinking = async (agent: AgentFile): Promise<void> => {
+      registry = readSubagentRegistryState(ctx)
+      if (!registry.available) {
+        detailStatus = `✘ ${t('agentsmg.error.registryUnavailable')}`
+        showFields(agent, 2)
+        return
+      }
+      if (!registry.writable) {
+        detailStatus = `✘ ${t('agentsmg.error.registryReadOnly')}`
+        showFields(agent, 2)
+        return
+      }
       const model = effective.get(agent.meta.name)?.model
       if (model === undefined) {
         detailStatus = t('agentsmg.error.noModel')
-        showFields(agent)
+        showFields(agent, 2)
         return
       }
       const llm = ctx.get('llm')
       if (llm === undefined) {
         detailStatus = t('agentsmg.error.noLlm')
-        showFields(agent)
+        showFields(agent, 2)
         return
       }
       const slash = model.indexOf('/')
       if (slash <= 0) {
         detailStatus = t('agentsmg.error.noThinkLevels', { model })
-        showFields(agent)
+        showFields(agent, 2)
         return
       }
       let efforts: readonly LlmReasoningEffortInfo[] | undefined
@@ -958,7 +1020,7 @@ export async function openAgentManager(
       }
       if (efforts === undefined || efforts.length === 0) {
         detailStatus = t('agentsmg.error.modelNoThink', { model })
-        showFields(agent)
+        showFields(agent, 2)
         return
       }
       const currentEffort = effective.get(agent.meta.name)?.thinking as ReasoningEffortId | undefined
@@ -966,22 +1028,25 @@ export async function openAgentManager(
         tui, theme, efforts, currentEffort, () => {}, () => fieldsHandle?.hide(),
       )
       if (chosen === undefined) {
-        showFields(agent)
+        showFields(agent, 2)
         return
       }
       const thinking = chosen.effort === 'default' ? null : chosen.effort
-      const result = commitAgentModelEdit(agent.meta.name, agent.path, { thinking }, { startDir: cwd })
-      if (result.error !== undefined) {
+      const result = await setAgentSwitch(ctx, agent.meta.name, { thinking })
+      if (!result.ok) {
         detailStatus = `✘ ${result.error}`
-        showFields(agent)
+        showFields(agent, 2)
         return
       }
-      if (result.target.kind === 'frontmatter') agent.meta.thinking = thinking ?? undefined
+      registry = result.state
       refreshEffective()
-      if (!changed.includes(agent.meta.name)) changed.push(agent.meta.name)
-      const scopeNote = result.target.kind === 'profile' ? t('agentsmg.scopeNote', { name: result.target.name }) : ''
-      detailStatus = t('agentsmg.savedThink', { name: agent.meta.name, effort: thinking ?? t('agentsmg.inheritWord'), scope: scopeNote })
-      showFields(agent)
+      recordChanged(agent.meta.name)
+      detailStatus = t('agentsmg.savedThink', {
+        name: agent.meta.name,
+        effort: thinking ?? t('agentsmg.inheritWord'),
+        scope: t('agentsmg.scopeNoteSwitch'),
+      })
+      showFields(agent, 2)
     }
 
     const showDeepEditor = (agent: AgentFile): void => {
