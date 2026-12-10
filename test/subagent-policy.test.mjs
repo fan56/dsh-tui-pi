@@ -405,7 +405,32 @@ test('onRoundCount lands the wrap-up splice after the publication window closes'
   // policy invoked from a session/event listener exactly where the bridge
   // invokes it.
   const { Context } = await import('@deepseek-ai/cordis')
-  const { default: SessionStore, SessionId } = await import('@deepseek-ai/dsh-session')
+  // Host drift: dsh 0.2.3-alpha split the SessionStore PLUGIN out of
+  // dsh-session into @deepseek-ai/dsh-session-store (dsh-session now ships
+  // only types/pure helpers). Drive the real store from wherever this host
+  // line mounts it; the assertions below are unchanged. rc line has no
+  // separate package, so the fallback keeps this test on that path too.
+  const sessionPkg = await import('@deepseek-ai/dsh-session')
+  const { SessionId } = sessionPkg
+  // Line discriminator: alpha's dsh-session is types/helpers only and
+  // exports `buildSessionHeader` (no default store); rc's still exports the
+  // default SessionStore and no buildSessionHeader. Neither a method probe
+  // (`prepare` exists on rc too) nor package-presence probing is reliable —
+  // both lines ship a dsh-session-store package in their closure.
+  const onAlpha = typeof sessionPkg.buildSessionHeader === 'function'
+  let SessionStore, createData
+  if (onAlpha) {
+    // alpha: a session is create(data) → prepare → enter → announce.
+    SessionStore = (await import('@deepseek-ai/dsh-session-store')).default
+    createData = async (ctx, id) => {
+      await ctx.plugin((await import('@deepseek-ai/dsh-session-data-persisted')).default)
+      return ctx.sessionData.create(sessionPkg.buildSessionHeader(id))
+    }
+  } else {
+    // rc: dsh-session's default store creates a full session in one step.
+    SessionStore = sessionPkg.default
+    createData = (ctx, id) => ctx.sessions.create(id, { meta: { cwd: process.cwd() } })
+  }
   const { createUserMessage, createMessage } = await import('@deepseek-ai/dsh-llm')
 
   const ctx = new Context()
@@ -416,7 +441,13 @@ test('onRoundCount lands the wrap-up splice after the publication window closes'
   // 0.1.7: the policy reads the limits from the bound volatile references,
   // not the descriptor value — seed maxRounds 1 through the references.
   bindTuiConfig(configFrom({ maxAgents: 4, maxRounds: 1, disableSubagent: false }))
-  const session = ctx.sessions.create(SessionId('wrap-child'), { meta: { cwd: process.cwd() } })
+  const id = SessionId('wrap-child')
+  const data = await createData(ctx, id)
+  const session = onAlpha ? ctx.sessions.prepare(data, { mode: 'create' }) : data
+  if (onAlpha) {
+    ctx.sessions.enter(session)
+    ctx.sessions.announce(session)
+  }
   // A real durable inbox splice over the mounted session: dsh 0.1.5-rc.1
   // removed the constructible `Inbox` runtime class (the interface is
   // agent-owned now), so this stands in with the same durable append the

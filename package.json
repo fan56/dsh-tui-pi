@@ -75,7 +75,7 @@
     "@aiwayds/dsh-mcp-adapter": "^0.8.1",
     "@aiwayds/dsh-model-sync": "^0.9.0",
     "@aiwayds/dsh-orchestrator": "^0.1.0",
-    "@aiwayds/dsh-profile-switch": "^0.4.1",
+    "@aiwayds/dsh-profile-switch": "^0.4.2",
     "@aiwayds/dsh-subagent-registry": "^0.20.1",
     "@aiwayds/dsh-web-search-anysearch": "^0.9.0",
     "@earendil-works/pi-tui": "0.85.1"
@@ -97,10 +97,10 @@
     }
   },
   "devDependencies": {
-    "@deepseek-ai/cordis": "4.1.0",
-    "@deepseek-ai/dsh-settings": "0.2.2-rc.2",
-    "@deepseek-ai/dsh-skill": "0.2.2-rc.2",
-    "@deepseek-ai/dsh-user-questions": "0.2.2-rc.2",
+    "@deepseek-ai/cordis": "4.2.0-alpha.3",
+    "@deepseek-ai/dsh-settings": "0.2.3-alpha.4",
+    "@deepseek-ai/dsh-skill": "0.2.3-alpha.4",
+    "@deepseek-ai/dsh-user-questions": "0.2.3-alpha.4",
     "@types/node": "^24.0.0",
     "typescript": "~5.9.0"
   },
