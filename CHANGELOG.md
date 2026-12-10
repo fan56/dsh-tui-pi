@@ -4,6 +4,27 @@ All notable changes to dsh-tui-pi are documented here, grouped by release.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/);
 this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [3.1.0] - 2026-12-10
+
+### Added
+- **Session retention now sweeps stale `session_projcache` records** in the same
+  startup janitor pass, with the session-store walk's live candidate set reused
+  as liveness evidence (no second walk). Guards: the store root must be readable
+  and the union live set non-empty before any deletion; only `.json` files older
+  than 24h whose session has no log are unlinked, in batches of 50 with 200ms
+  yields. A wholly unreadable directory counts failures instead of failing
+  silently, and a sweep failure can never fail the retention pass. The sweep is
+  fire-and-forget behind the existing one-shot guard and reports through the
+  shared notice bridge. Regression tests in `test/retention.test.mjs`.
+
+### Changed
+- **npm release policy: the `v` prefix on a version tag is the promote switch.**
+  `v3.1.0` publishes to `latest`; a bare semver tag `3.1.0` publishes to `next`
+  for pre-promotion testing; prereleases (rc/alpha) always go to `next` and
+  never move `latest`, retiring the old `alpha` dist-tag. Both tag styles
+  trigger the release workflow; version stamping, publish idempotency guards
+  and the GitHub Release job are unchanged.
+
 ## [2.43.1] - 2026-12-07
 
 ### Fixed
