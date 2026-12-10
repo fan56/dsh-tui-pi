@@ -1,4 +1,6 @@
-# Release: publish to npm + create the GitHub Release when a v* tag is pushed.
+# Release: publish to npm + create the GitHub Release when a version tag is
+# pushed. v-prefixed stable tags publish to latest; bare semver tags publish
+# to next (npm dist-tag policy 2026-12-09).
 #
 # The package is published (@aiwayds/dsh-tui-pi, scoped, no "private" field),
 # so this workflow runs check+test as a gate, builds lib/, stamps package.json
@@ -11,7 +13,9 @@ name: Release
 
 on:
   push:
-    tags: ['v*']
+    # v-prefixed (v3.1.0) and bare semver (3.1.0) tags both trigger; the
+    # prefix decides the npm dist-tag, not whether a release happens.
+    tags: ['v*', '[0-9]*.[0-9]*.[0-9]*']
 
 permissions:
   contents: read
@@ -181,15 +185,20 @@ jobs:
         #    overwrite), so degrade-to-warning is the only correct outcome.
         run: |
           TAG_VERSION="${GITHUB_REF_NAME#v}"
-          # Prerelease tags publish on a side dist-tag — a test version never
-          # moves `latest`. Default-deny: any hyphen-suffixed tag is a
-          # prerelease. v2.10.0 → latest · v2.10.0-rc.1 → next ·
-          # v2.10.0-alpha.1 → alpha. Release policy: main carries no tag by
-          # default; a deliberate v* tag is the only path to npm.
-          case "$TAG_VERSION" in
-            *-alpha.*) NPM_TAG="alpha" ;;
-            *-*) NPM_TAG="next" ;;
-            *) NPM_TAG="latest" ;;
+          # Dist-tag policy (2026-12-09): the v prefix on a tag is the
+          # promote switch. A v-prefixed STABLE tag → latest; a bare semver
+          # tag → next (test channel: promote later by re-tagging the same
+          # version with the v prefix). Prereleases (rc/alpha) never move
+          # `latest` — they go to next regardless of prefix (promote an rc
+          # by hand via `npm dist-tag add` if ever needed).
+          # v3.1.0 → latest · 3.1.0 → next ·
+          # v3.1.0-rc.1 → next · 3.1.0-rc.1 → next.
+          # Release policy: main carries no tag by default; a deliberate
+          # version tag is the only path to npm.
+          case "$GITHUB_REF_NAME" in
+            v[0-9]*-*) NPM_TAG="next" ;;
+            v[0-9]*) NPM_TAG="latest" ;;
+            *) NPM_TAG="next" ;;
           esac
           echo "npm dist-tag: ${NPM_TAG}"
           if npm view "@aiwayds/dsh-tui-pi@${TAG_VERSION}" version >/dev/null 2>&1; then
