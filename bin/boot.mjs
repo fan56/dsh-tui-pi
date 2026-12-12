@@ -27,7 +27,9 @@ import {
   profileBehind,
   profileMounted,
   profilePluginDir,
+  queryVersion,
   runOnboard,
+  selfVersion,
 } from './onboard-core.mjs'
 
 const args = process.argv.slice(2)
@@ -47,6 +49,19 @@ function boot(dsh) {
 }
 
 const dsh = dshBinPath()
+
+// `dst --version` answers immediately with BOTH versions — the dsh host this
+// launcher drives and this package's own — without entering the full boot (no
+// onboarding, no profile guard, no TUI). The host version uses the same `dsh -V`
+// probe the onboarding banner uses (identical output to the historical
+// `dsh --profile tui --version` passthrough); a missing or unresponsive host
+// degrades to "unknown" instead of failing the whole invocation (issue #15).
+if (args.includes('--version')) {
+  const hostVersion = dsh ? queryVersion(dsh, ['-V']) : null
+  console.log(`dsh:         ${hostVersion ?? 'unknown'}`)
+  console.log(`dsh-tui-pi:  ${selfVersion() ?? 'unknown'}`)
+  process.exit(0)
+}
 
 if (dsh && profileMounted() && !profileBehind()) {
   const guard = checkHostPackages({

@@ -163,7 +163,7 @@ export function which(cmd) {
   return null
 }
 
-function queryVersion(cmd, args) {
+export function queryVersion(cmd, args) {
   try {
     return execFileSync(cmd, args, {
       encoding: 'utf8',

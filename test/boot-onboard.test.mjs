@@ -18,6 +18,8 @@
  *      up", zero add invocations)
  *   7. fast path (dsh + profile ready) → real bin path boots with no setup
  *      banner (scenario 7 goes through the actual bin/boot.mjs)
+ *   8. --version (issue #15)           → both versions, no boot/onboarding,
+ *      host line falls back to "unknown" when no dsh exists
  */
 
 import test from 'node:test'
@@ -317,6 +319,60 @@ test('boot-onboard: fast path (dsh + profile ready) — real bin boots with no s
     const boots = events.filter((e) => e.tool === 'dsh' && e.args[0] !== 'plugin' && e.args[0] !== '-V')
     assert.ok(boots.length >= 1, `the fake dsh never booted: ${bootLog}`)
     assert.deepEqual(boots[0].args, ['--profile', 'tui'], `boot args: ${JSON.stringify(boots[0].args)}`)
+    assert.ok(!output.includes(`dsh-tui-pi:  ${selfVersion}`), `version banner leaked into a normal boot:\n${output}`)
+  } finally {
+    rmSync(scratch, { recursive: true, force: true })
+  }
+})
+
+test('boot-onboard: --version — both versions, no boot, no onboarding even with profile missing', () => {
+  try {
+    newScratch()
+    // No profile mounted on purpose: --version must short-circuit before the
+    // onboarding path, not trigger a full setup just to print two lines.
+    const { dshBin, npmBin, pnpmBin } = writeFakeTools(scratch)
+    const fakeLogPath = join(scratch, 'fake-log.jsonl')
+    const result = spawnSync(process.execPath, [join(repoRoot, 'bin', 'boot.mjs'), '--version'], {
+      encoding: 'utf8',
+      env: {
+        PATH: testPath(dshBin, npmBin, pnpmBin),
+        DSH_HOME: join(scratch, 'home'),
+        DSH_FAKE_LOG: fakeLogPath,
+        DSH_FAKE_DSH_VERSION: '9.9.9',
+      },
+      timeout: 60_000,
+    })
+    const output = `${result.stdout ?? ''}\n${result.stderr ?? ''}`
+    assert.equal(result.status, 0, `exit ${result.status}, output:\n${output}`)
+    const outLines = (result.stdout ?? '').split('\n').filter((l) => l.trim())
+    assert.deepEqual(outLines, ['dsh:         9.9.9', `dsh-tui-pi:  ${selfVersion}`], `stdout:\n${result.stdout}`)
+    assert.ok(!output.includes('setup (first run'), `onboarding triggered by --version:\n${output}`)
+    const events = existsSync(fakeLogPath)
+      ? readFileSync(fakeLogPath, 'utf8').trim().split('\n').filter(Boolean).map((line) => JSON.parse(line))
+      : []
+    const work = events.filter((e) => e.tool === 'dsh' && e.args[0] !== '-V')
+    assert.deepEqual(work, [], `--version must only run the -V probe, never boot or plugin-add: ${JSON.stringify(events)}`)
+  } finally {
+    rmSync(scratch, { recursive: true, force: true })
+  }
+})
+
+test('boot-onboard: --version with no dsh anywhere — host line falls back to unknown, exit 0', () => {
+  try {
+    newScratch()
+    const emptyBin = join(scratch, 'empty-bin')
+    mkdirSync(emptyBin)
+    const result = spawnSync(process.execPath, [join(repoRoot, 'bin', 'boot.mjs'), '--version'], {
+      encoding: 'utf8',
+      env: { PATH: emptyBin, DSH_HOME: join(scratch, 'home') },
+      timeout: 60_000,
+    })
+    const output = `${result.stdout ?? ''}\n${result.stderr ?? ''}`
+    assert.equal(result.status, 0, `exit ${result.status}, output:\n${output}`)
+    const outLines = (result.stdout ?? '').split('\n').filter((l) => l.trim())
+    assert.deepEqual(outLines, ['dsh:         unknown', `dsh-tui-pi:  ${selfVersion}`], `stdout:\n${result.stdout}`)
+    assert.ok(!output.includes('setup (first run'), `onboarding triggered by --version:\n${output}`)
+    assert.ok(!/Error:\s/.test(output), `stack/error leaked:\n${output}`)
   } finally {
     rmSync(scratch, { recursive: true, force: true })
   }
