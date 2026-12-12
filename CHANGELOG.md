@@ -4,6 +4,11 @@ All notable changes to dsh-tui-pi are documented here, grouped by release.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/);
 this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Changed
+- **Alpha-line tracking branch (`feat/dsh-0.2.3-alpha.4`).** Additive compatibility with the dsh `0.2.3-alpha.4` host wave (cordis `4.2.0-alpha.3`, schemastery `3.20.0-alpha.3`) on a dedicated branch with its own CI channel; `main` stays rc-only. Changes: cross-line root accessor (`src/cordis-root.ts`) for the moved `ctx[Context.root]` symbol key, event-map augmentation retargeted to `@deepseek-ai/dsh-session/types`, dependency pins aligned to the alpha closure, and `@aiwayds/dsh-profile-switch` raised to `^0.4.2` (its additive root fix). Verified: `pnpm check` clean, 1636/1640 unit tests pass (the four known macOS `history-viewer` picker timeouts also fail on unmodified origin/main), real-host smoke-boot PASS on the alpha.4 CLI. See [ADR 0005](docs/adr/0005-alpha-line-tracking-branch.md).
+
 ## [3.1.0] - 2026-12-10
 
 ### Added

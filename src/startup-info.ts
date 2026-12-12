@@ -24,6 +24,7 @@ import { homedir } from 'node:os'
 import { createRequire } from 'node:module'
 import { dirname, join, resolve } from 'node:path'
 import type { Context } from '@deepseek-ai/cordis'
+import { applicationRoot } from './cordis-root.ts'
 import { dshHome } from './append-system.ts'
 import { t } from './i18n/index.ts'
 import { clipToWidth } from './text.ts'
@@ -301,7 +302,9 @@ export function profileFromBaseUrl(baseUrl: string | undefined): string | undefi
 export function resolveProfileName(ctx: Context): string | undefined {
   const fromArgv = detectProfileFlag(process.argv)
   if (fromArgv !== undefined && fromArgv !== '') return fromArgv
-  return profileFromBaseUrl((ctx.root as { baseUrl?: string }).baseUrl)
+  // alpha line: baseUrl is reachable only from the symbol-keyed root context;
+  // rc line: root is the plain `ctx.root` property. Same additive accessor.
+  return profileFromBaseUrl(applicationRoot(ctx)?.baseUrl)
 }
 
 /**

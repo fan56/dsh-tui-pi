@@ -4,7 +4,7 @@
 
 面向 [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness)（dsh）的功能齐全的 pi 风格终端 UI——一套把 dsh 变成 pi 式编码代理体验的插件套件：/history 回看与任意轮分叉、确认式 preset 切换、subagent 实时操控、模型档案、20+ 内置主题（10 亮 + 10 暗，支持用户主题目录自动发现）和 powerline 状态栏。
 
-**要求 dsh >= 0.2.2-rc.1** —— 本插件只跟随 dsh RC/stable 线（CI 与发版在运行时解析 latest/next 中更新的 dist-tag）。**不再支持 alpha 线。**宿主低于下限时，启动守卫会打一行 warning 并干净退出（可用 `DSH_TUI_SKIP_HOST_CHECK=1` 跳过）。alpha 单目标决策的历史见 [ADR 0002](docs/adr/0002-target-dsh-0.1.2-alpha.3-single-target.md)（已被取代）。
+**要求 dsh >= 0.2.2-rc.1** —— 本插件只跟随 dsh RC/stable 线（CI 与发版在运行时解析 latest/next 中更新的 dist-tag）。**不再支持 alpha 线。**宿主低于下限时，启动守卫会打一行 warning 并干净退出（可用 `DSH_TUI_SKIP_HOST_CHECK=1` 跳过）。alpha 单目标决策的历史见 [ADR 0002](docs/adr/0002-target-dsh-0.1.2-alpha.3-single-target.md)（已被取代）。实验性的 alpha 兼容分支在 `feat/dsh-0.2.3-alpha.4`（dsh `0.2.3-alpha.4`）；见 [ADR 0005](docs/adr/0005-alpha-line-tracking-branch.md)——main 的 rc 下限不变。
 
 **首启/升级 onboard 时的 companion 版本** —— bundled companions 默认钉到 registry 的 `dist-tags.latest`（带跨 major 守卫、装后版本自检和失败自动回退声明范围）。设 `DSH_TUI_COMPANION_LATEST=0`（或 `false`/`off`）改为按 `package.json` 声明范围安装。该开关在 launcher 层、TUI Config 加载前读取；registry 查询失败不会阻塞启动。
 

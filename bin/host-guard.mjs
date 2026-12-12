@@ -35,6 +35,9 @@ import { compareVersions } from './onboard-core.mjs'
 // (type-only imports in src/ are erased by tsc and do not count). Kept in
 // lockstep with lib/ by test/host-guard.test.mjs; a drifted list fails CI.
 export const HOST_PACKAGES = [
+  // cordis is imported at runtime by the additive root-context accessor that
+  // bridges rc's plain `ctx.root` and alpha's symbol-keyed root (src/cordis-root.ts).
+  '@deepseek-ai/cordis',
   '@deepseek-ai/dsh-agent',
   '@deepseek-ai/dsh-attachment-local',
   '@deepseek-ai/dsh-commands',

@@ -23,7 +23,12 @@ import type { SessionEvent } from '@deepseek-ai/dsh-session'
 // would see a dead branch. Adding members to the union is inert for
 // `switch (event.type)` consumers: existing cases stay, unknown types fall to
 // `default`.
-declare module '@deepseek-ai/dsh-session' {
+// Augment the `/types` subpath (where SessionEventMap is declared), NOT the
+// package root: both the rc and alpha host lines' own augmenting packages
+// (dsh-tool-workflow, dsh-subagent, dsh-llm-retry) target
+// '@deepseek-ai/dsh-session/types'. Augmenting the root left the map's own
+// module un-extended on alpha, so every guard narrowed to `never`.
+declare module '@deepseek-ai/dsh-session/types' {
   interface SessionEventMap {
     'tool-workflow/agent-start': ToolWorkflowAgentStartData
     'tool-workflow/agent-end': ToolWorkflowAgentEndData

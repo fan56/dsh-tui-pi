@@ -1,0 +1,101 @@
+# Alpha-line CI: build, typecheck, unit suite and a real-host boot smoke on
+# pushes to the alpha tracking branch and on manual dispatch. This channel is
+# additive: the main ci.yml (rc/stable line) is untouched and runs unchanged.
+name: CI (alpha)
+
+on:
+  push:
+    branches: [feat/dsh-0.2.3-alpha.4]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  ci-alpha:
+    name: Build, Test & Boot-Smoke (dsh alpha line)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: 10
+
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          # dsh 0.2.3-alpha.4 engines: ^24.22.3 || >=26.13.1
+          node-version: 24
+          cache: pnpm
+          cache-dependency-path: pnpm-lock.yaml
+
+      - name: Install dependencies (frozen lockfile)
+        run: pnpm install --frozen-lockfile
+
+      - name: Install dsh CLI (alpha dist-tag, wave-pinned; falls back to next)
+        run: |
+          ALPHA="$(npm view @deepseek-ai/dsh@alpha version 2>/dev/null || true)"
+          NEXT="$(npm view @deepseek-ai/dsh@next version 2>/dev/null || true)"
+          if [ -z "$ALPHA" ] && [ -z "$NEXT" ]; then
+            echo "::error:: neither alpha nor next dist-tag resolves — cannot install a dsh host"
+            exit 1
+          fi
+          DSH_VERSION="$ALPHA"
+          ALT="$NEXT"
+          if [ -z "$DSH_VERSION" ]; then DSH_VERSION="$NEXT"; ALT="$ALPHA"; fi
+          DSH_DIR="${RUNNER_TEMP:-/tmp}/dsh-cli-alpha-install"
+          install_dsh() {
+            local ver="$1" dir="$2"
+            node -e '
+              const { execFileSync } = require("node:child_process")
+              const { writeFileSync, mkdirSync } = require("node:fs")
+              const [ver, dir] = process.argv.slice(1)
+              const deps = JSON.parse(execFileSync("npm", ["view", `@deepseek-ai/dsh@${ver}`, "dependencies", "--json"], { encoding: "utf8" }))
+              const overrides = {}
+              for (const [name, range] of Object.entries(deps ?? {})) {
+                if (name.startsWith("@deepseek-ai/") && /^[~^]/.test(range)) overrides[name] = range.replace(/^[~^]/, "")
+              }
+              mkdirSync(dir, { recursive: true })
+              writeFileSync(`${dir}/package.json`, JSON.stringify({
+                name: "dsh-ci-alpha-install",
+                private: true,
+                dependencies: { "@deepseek-ai/dsh": ver },
+                overrides,
+              }, null, 2))
+            ' "$ver" "$dir"
+            (cd "$dir" && npm install --no-audit --no-fund >/dev/null)
+          }
+          echo "dsh alpha closure: ${DSH_VERSION}"
+          if ! install_dsh "$DSH_VERSION" "$DSH_DIR"; then
+            if [ -z "$ALT" ] || [ "$ALT" = "$DSH_VERSION" ]; then
+              echo "::error:: dsh@${DSH_VERSION} won't install and there is no other tag to fall back to"
+              exit 1
+            fi
+            echo "::warning:: dsh@${DSH_VERSION} won't install (incomplete publish wave?) — falling back to ${ALT}"
+            DSH_DIR="${RUNNER_TEMP:-/tmp}/dsh-cli-alpha-fallback"
+            install_dsh "$ALT" "$DSH_DIR" || { echo "::error:: neither alpha nor next installs"; exit 1; }
+          fi
+          echo "${DSH_DIR}/node_modules/.bin" >> "$GITHUB_PATH"
+          echo "DSH_CLOSURE_DIR=${DSH_DIR}/node_modules/@deepseek-ai" >> "$GITHUB_ENV"
+
+      - name: Link @deepseek-ai/* to the dsh closure
+        run: node scripts/link-dsh-closure.mjs
+
+      - name: Build
+        run: pnpm build
+
+      - name: Check
+        run: pnpm check
+
+      - name: Test
+        run: pnpm test
+
+      - name: Boot smoke (real dsh alpha host, scratch profile)
+        run: node scripts/smoke-boot.mjs
