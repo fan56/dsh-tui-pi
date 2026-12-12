@@ -4,6 +4,19 @@ All notable changes to dsh-tui-pi are documented here, grouped by release.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/);
 this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [3.2.0] - 2026-12-12
+
+### Added
+- **`dst --version` now prints both the dsh host and the TUI own version.**
+  Previously it passed `--version` straight through to `dsh --profile tui`,
+  so users only ever saw the host version and could not tell which
+  dsh-tui-pi was installed, or whether the profile mount had drifted behind
+  the global install. The output is now two lines — `dsh:` (probed the same
+  way onboarding does, `unknown` with exit 0 when the host cannot be probed)
+  and `dsh-tui-pi:` (from the package manifest) — written synchronously so
+  pipes like `| head` never truncate it, and it short-circuits before any
+  onboarding or boot side effects. (issue#15)
+
 ## [3.1.0] - 2026-12-10
 
 ### Added
