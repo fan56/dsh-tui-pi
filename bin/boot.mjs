@@ -20,6 +20,7 @@
  */
 
 import { spawnSync } from 'node:child_process'
+import { writeSync } from 'node:fs'
 import { checkHostPackages } from './host-guard.mjs'
 import {
   dshBinPath,
@@ -27,7 +28,9 @@ import {
   profileBehind,
   profileMounted,
   profilePluginDir,
+  queryVersion,
   runOnboard,
+  selfVersion,
 } from './onboard-core.mjs'
 
 const args = process.argv.slice(2)
@@ -44,6 +47,31 @@ function companionLatestEnabled() {
 function boot(dsh) {
   const result = spawnSync(dsh, ['--profile', 'tui', ...args], { stdio: 'inherit' })
   process.exit(result.status ?? 1)
+}
+
+// `dst --version` answers immediately with BOTH versions — the dsh host this
+// launcher drives and this package's own — without entering the full boot (no
+// onboarding, no profile guard, no TUI). The short-circuit is checked before
+// the launcher's unconditional dshBinPath() probe below, and re-resolves dsh
+// itself with the same dshBinPath() logic. The host version uses the same
+// `dsh -V` probe the onboarding banner uses (identical output to the
+// historical `dsh --profile tui --version` passthrough); a missing or
+// unresponsive host degrades to "unknown" instead of failing the whole
+// invocation (issue #15).
+if (args.includes('--version')) {
+  const dsh = dshBinPath()
+  const hostVersion = dsh ? queryVersion(dsh, ['-V']) : null
+  // fs.writeSync, not console.log: stdout writes to a Windows TTY are async,
+  // and process.exit() right after can truncate them before they flush; a
+  // sync fd write always completes first. Errors are swallowed to keep
+  // console.log's closed-pipe tolerance (e.g. `dst --version | head`).
+  try {
+    writeSync(1, `dsh:         ${hostVersion ?? 'unknown'}\n`)
+    writeSync(1, `dsh-tui-pi:  ${selfVersion() ?? 'unknown'}\n`)
+  } catch {
+    /* stdout closed mid-print — nothing actionable */
+  }
+  process.exit(0)
 }
 
 const dsh = dshBinPath()
