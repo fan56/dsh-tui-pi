@@ -97,6 +97,8 @@
   },
   "devDependencies": {
     "@deepseek-ai/cordis": "4.2.0",
+    "@deepseek-ai/dsh-session-data-persisted": "0.3.0-rc.1",
+    "@deepseek-ai/dsh-session-store": "0.3.0-rc.1",
     "@deepseek-ai/dsh-settings": "0.3.0-rc.1",
     "@deepseek-ai/dsh-skill": "0.3.0-rc.1",
     "@deepseek-ai/dsh-user-questions": "0.3.0-rc.1",
