@@ -1,6 +1,6 @@
 {
   "name": "@aiwayds/dsh-tui-pi",
-  "version": "3.2.0",
+  "version": "3.3.0",
   "description": "A fully-featured pi-style terminal UI for DeepSeek Harness (dsh) — history look-back & fork-at-turn, guided preset switching, live subagent steering, model profiles & themes",
   "repository": {
     "type": "git",
@@ -39,7 +39,7 @@
   },
   "license": "Apache-2.0",
   "engines": {
-    "node": ">=22.19.0"
+    "node": "^24.22.3 || >=26.13.1"
   },
   "files": [
     "lib",
@@ -67,23 +67,22 @@
     "smoke": "node scripts/smoke-boot.mjs"
   },
   "dependencies": {
-    "@aiwayds/dsh-ask-router": "^0.7.0",
-    "@aiwayds/dsh-dcp": "^0.14.0",
-    "@aiwayds/dsh-jev-core": "^0.2.0",
-    "@aiwayds/dsh-llm-proxy": "^0.8.1",
-    "@aiwayds/dsh-llm-stats": "^0.9.0",
-    "@aiwayds/dsh-mcp-adapter": "^0.8.1",
-    "@aiwayds/dsh-model-sync": "^0.9.0",
-    "@aiwayds/dsh-orchestrator": "^0.1.0",
-    "@aiwayds/dsh-profile-switch": "^0.4.1",
+    "@aiwayds/dsh-ask-router": "^0.9.0",
+    "@aiwayds/dsh-dcp": "^0.15.1",
+    "@aiwayds/dsh-jev-core": "^0.2.1",
+    "@aiwayds/dsh-llm-proxy": "^0.10.3",
+    "@aiwayds/dsh-llm-stats": "^0.10.6",
+    "@aiwayds/dsh-mcp-adapter": "^0.8.2",
+    "@aiwayds/dsh-model-sync": "^0.17.1",
+    "@aiwayds/dsh-profile-switch": "^0.4.3",
     "@aiwayds/dsh-subagent-registry": "^0.20.1",
-    "@aiwayds/dsh-web-search-anysearch": "^0.9.0",
+    "@aiwayds/dsh-web-search-anysearch": "^0.9.1",
     "@earendil-works/pi-tui": "0.85.1"
   },
   "peerDependencies": {
-    "@deepseek-ai/dsh-settings": ">=0.2.2-rc.1",
-    "@deepseek-ai/dsh-skill": ">=0.2.2-rc.1",
-    "@deepseek-ai/dsh-user-questions": ">=0.2.2-rc.1"
+    "@deepseek-ai/dsh-settings": ">=0.3.0-rc.1 <0.4.0",
+    "@deepseek-ai/dsh-skill": ">=0.3.0-rc.1 <0.4.0",
+    "@deepseek-ai/dsh-user-questions": ">=0.3.0-rc.1 <0.4.0"
   },
   "peerDependenciesMeta": {
     "@deepseek-ai/dsh-settings": {
@@ -97,10 +96,12 @@
     }
   },
   "devDependencies": {
-    "@deepseek-ai/cordis": "4.1.0",
-    "@deepseek-ai/dsh-settings": "0.2.2-rc.2",
-    "@deepseek-ai/dsh-skill": "0.2.2-rc.2",
-    "@deepseek-ai/dsh-user-questions": "0.2.2-rc.2",
+    "@deepseek-ai/cordis": "4.2.0",
+    "@deepseek-ai/dsh-session-data-persisted": "0.3.0-rc.1",
+    "@deepseek-ai/dsh-session-store": "0.3.0-rc.1",
+    "@deepseek-ai/dsh-settings": "0.3.0-rc.1",
+    "@deepseek-ai/dsh-skill": "0.3.0-rc.1",
+    "@deepseek-ai/dsh-user-questions": "0.3.0-rc.1",
     "@types/node": "^24.0.0",
     "typescript": "~5.9.0"
   },

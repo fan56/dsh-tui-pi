@@ -405,18 +405,30 @@ test('onRoundCount lands the wrap-up splice after the publication window closes'
   // policy invoked from a session/event listener exactly where the bridge
   // invokes it.
   const { Context } = await import('@deepseek-ai/cordis')
-  const { default: SessionStore, SessionId } = await import('@deepseek-ai/dsh-session')
+  // rc.1 split the types/guards (@deepseek-ai/dsh-session) from the mounted
+  // store plugin (@deepseek-ai/dsh-session-store), and replaced
+  // `sessions.create(id, meta)` with `sessions.prepare(data, { mode })` over a
+  // data object from a mounted `sessionData` service.
+  const { SessionId } = await import('@deepseek-ai/dsh-session')
+  const { default: SessionStore } = await import('@deepseek-ai/dsh-session-store')
+  const { default: PersistedSessionData } = await import('@deepseek-ai/dsh-session-data-persisted')
   const { createUserMessage, createMessage } = await import('@deepseek-ai/dsh-llm')
 
   const ctx = new Context()
   await ctx.plugin(SessionStore)
+  await ctx.plugin(PersistedSessionData)
   ctx.provide('settings', {
     describe: () => [{ ns: 'dsh-tui', value: {}, user: undefined }],
   })
   // 0.1.7: the policy reads the limits from the bound volatile references,
   // not the descriptor value — seed maxRounds 1 through the references.
   bindTuiConfig(configFrom({ maxAgents: 4, maxRounds: 1, disableSubagent: false }))
-  const session = ctx.sessions.create(SessionId('wrap-child'), { meta: { cwd: process.cwd() } })
+  const data = await ctx.sessionData.create(SessionId('wrap-child'), { meta: { cwd: process.cwd() } })
+  const session = ctx.sessions.prepare(data, { mode: 'create' })
+  // rc.1 requires an announced store membership before a prepared Session may
+  // append; the 0.2 line's `create` entered and announced implicitly.
+  ctx.sessions.enter(session)
+  ctx.sessions.announce(session)
   // A real durable inbox splice over the mounted session: dsh 0.1.5-rc.1
   // removed the constructible `Inbox` runtime class (the interface is
   // agent-owned now), so this stands in with the same durable append the

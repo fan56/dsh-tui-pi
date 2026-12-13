@@ -15,6 +15,16 @@ import { homedir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { hardExit } from './hard-exit.ts'
+
+/**
+ * Resolve the owning fiber from a context. Cordis 4.2 exposes `fiber` on the
+ * Context itself (the old `ctx.root` proxy is gone); the indirection keeps
+ * the plugin-inject guard's `ctx.<member>` scan honest — `fiber` is a Context
+ * member, not an injected service.
+ */
+function rootFiberOf(context: Context): { dispose(): Promise<void> } {
+  return (context as unknown as { fiber: { dispose(): Promise<void> } }).fiber
+}
 // Types only (erased at emit). The runtime import is deliberately avoided:
 // the registry-published dsh-skill lib imports host-closure siblings
 // (@deepseek-ai/dsh-scope, dsh-llm — peers of it, but absent from a plugin
@@ -2708,7 +2718,7 @@ export function apply(ctx: Context, config: TuiSettings): void {
         try { await bridge.dispose() } catch { /* contained */ }
         ui.dispose()
         setNoticeSink(undefined)
-        try { await ctx.root.fiber.dispose() } catch { /* contained */ }
+        try { await rootFiberOf(ctx).dispose() } catch { /* contained */ }
         // pi-style exit hint: the terminal is released (alt-screen exited,
         // cooked mode restored), nothing else prints after the tree's
         // teardown, so the one-line resume recipe is the last thing on

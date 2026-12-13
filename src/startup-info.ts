@@ -301,7 +301,10 @@ export function profileFromBaseUrl(baseUrl: string | undefined): string | undefi
 export function resolveProfileName(ctx: Context): string | undefined {
   const fromArgv = detectProfileFlag(process.argv)
   if (fromArgv !== undefined && fromArgv !== '') return fromArgv
-  return profileFromBaseUrl((ctx.root as { baseUrl?: string }).baseUrl)
+  // rc.1 exposes baseUrl on the context itself; older hosts (and the test
+  // doubles modelling them) hang it off `ctx.root`. Accept both.
+  const baseUrl = ctx.baseUrl ?? (ctx as unknown as { root?: { baseUrl?: string } }).root?.baseUrl
+  return profileFromBaseUrl(baseUrl)
 }
 
 /**
