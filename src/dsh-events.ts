@@ -23,7 +23,7 @@ import type { SessionEvent } from '@deepseek-ai/dsh-session'
 // would see a dead branch. Adding members to the union is inert for
 // `switch (event.type)` consumers: existing cases stay, unknown types fall to
 // `default`.
-declare module '@deepseek-ai/dsh-session' {
+declare module '@deepseek-ai/dsh-session/types' {
   interface SessionEventMap {
     'tool-workflow/agent-start': ToolWorkflowAgentStartData
     'tool-workflow/agent-end': ToolWorkflowAgentEndData

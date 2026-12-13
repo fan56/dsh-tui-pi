@@ -2,7 +2,7 @@
 # to main and every pull request.
 #
 # The dsh CLI closure is PINNED to the supported rc line (SUPPORTED =
-# 0.2.2-rc.5 in the install step below). It is an explicit constant, never
+# 0.3.0-rc.1 in the install step below). It is an explicit constant, never
 # derived from package.json (devDependencies pin 0.2.2-rc.2 and the peer
 # floors sit at >=0.2.2-rc.1 — both lag the line this source actually
 # targets) and never floated across dist-tags. History: the retired `alpha`
@@ -55,7 +55,7 @@ jobs:
       - name: Install dependencies (frozen lockfile)
         run: pnpm install --frozen-lockfile
 
-      - name: Install dsh CLI (pinned to the supported 0.2.2-rc.5 line; wave-pinned closure)
+      - name: Install dsh CLI (pinned to the supported 0.3.0-rc.1 line; wave-pinned closure)
         run: |
           # The supported dsh host is an explicit constant, NOT derived from
           # package.json: devDependencies pin 0.2.2-rc.2 and the peer floors
@@ -64,14 +64,14 @@ jobs:
           # BUMP RULE: raising SUPPORTED must land in the SAME PR that adapts
           # src/ to the new host closure (this workflow compiles, tests and
           # boot-smokes against it).
-          SUPPORTED='0.2.2-rc.5'
+          SUPPORTED='0.3.0-rc.1'
           # Policy (2026-12-12, incident): the closure is PINNED to the
           # supported rc — floating is retired. On 2026-12-12 upstream put
           # 0.3.0-rc.1 on `next`; newest-of(latest,next) picked it and broke
           # compile (run 48989274885: src/session.ts "Property 'data' does
           # not exist on type 'never'", subagent/descriptor event type
           # errors, startup-info Context.root) — tui-pi targets the
-          # 0.2.2-rc.5 line only (CHANGELOG: a dsh host at rc.5+ is
+          # 0.3.0 line only (CHANGELOG: a dsh host at rc.5+ is
           # required; v3.1.0 was verified end-to-end on rc.5). History: the
           # `alpha` tag was filtered out on 2026-09-03; with the rc pinned
           # too, no prerelease floats into this gate any more.
@@ -109,7 +109,7 @@ jobs:
             ' "$ver" "$dir"
             (cd "$dir" && npm install --no-audit --no-fund >/dev/null)
           }
-          echo "dsh closure: ${DSH_VERSION} (pinned to the supported 0.2.2-rc.5 line)"
+          echo "dsh closure: ${DSH_VERSION} (pinned to the supported 0.3.0-rc.1 line)"
           install_dsh "$DSH_VERSION" "$DSH_DIR" || { echo "::error:: dsh@${DSH_VERSION} won't install — fix the upstream publish wave or bump SUPPORTED in the same PR as the host adaptation"; exit 1; }
           # Later steps (link-dsh-closure, boot smoke) use the scratch CLI.
           echo "${DSH_DIR}/node_modules/.bin" >> "$GITHUB_PATH"
