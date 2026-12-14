@@ -13,35 +13,14 @@ set -euo pipefail
 REPO_ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 IMAGE="${IMAGE:-localhost/dsh-tui-pi-e2e:latest}"
 
-# Same resolution rule as ci.yml / release.yml: newest of the `latest`
-# (stable) and `next` (rc) dist-tags, never hand-pinned and never the
-# retired `alpha` tag.
-# bash 3.2 (macOS) aborts on `"${arr[@]}"` for an empty array under `set -u`
-# (and `arr=()` leaves the variable unset), so carry the flag as a plain
-# string — value never contains spaces.
-NPM_VIEW_REG=""
-if ! npm view @deepseek-ai/dsh@latest version >/dev/null 2>&1; then
-  NPM_VIEW_REG="--registry=https://registry.npmjs.org"
-fi
-# shellcheck disable=SC2086
-STABLE="$(npm view @deepseek-ai/dsh@latest version $NPM_VIEW_REG)"
-# shellcheck disable=SC2086
-RC="$(npm view @deepseek-ai/dsh@next version $NPM_VIEW_REG 2>/dev/null || true)"
-DSH_VERSION="$STABLE"
-# Prerelease-aware newest-of(latest,next) — NOT sort -V (trap on record:
-# sort -V ranks 0.2.1-rc.2 above 0.2.1 once a stable lands on latest).
-DSH_VERSION="$STABLE"
-if [ -n "$RC" ] && node -e '
-  const parse = (v) => { const [core, pre] = v.split("-"); return { c: core.split(".").map(Number), pre } }
-  const A = parse(process.argv[1]), B = parse(process.argv[2])
-  for (let i = 0; i < 3; i++) {
-    if (A.c[i] !== B.c[i]) process.exit(A.c[i] > B.c[i] ? 0 : 1)
-  }
-  if ((A.pre === undefined) !== (B.pre === undefined)) process.exit(A.pre === undefined ? 0 : 1)
-  process.exit(String(A.pre ?? "") >= String(B.pre ?? "") ? 0 : 1)
-' "$RC" "$STABLE"; then
-  DSH_VERSION="$RC"
-fi
+# The supported dsh host is an explicit constant, NOT derived from
+# package.json and never floated across dist-tags: dsh `latest`/`next`
+# can move independently of this repo's source line, and a floating
+# install compiles against the wrong closure. BUMP RULE: raising
+# SUPPORTED must land in the SAME PR that adapts the source to the
+# new host closure (this driver builds and runs the e2e suite against
+# it). Policy (2026-12-12): rolling is retired.
+DSH_VERSION='0.3.0-rc.1'
 printf '==> dsh closure: %s\n' "$DSH_VERSION"
 
 # The fresh-machine onboarding scenario (80 pass B) installs the dsh host
