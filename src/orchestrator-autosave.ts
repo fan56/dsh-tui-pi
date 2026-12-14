@@ -42,7 +42,17 @@ function settingsOf(ctx: Context): SettingsSeam | undefined {
 }
 
 function descriptorValue(settings: SettingsSeam): { value: unknown; revision: number } | undefined {
-  const descriptor = settings.describe().find(d => d.ns === ORCHESTRATOR_CONFIG_NS)
+  // Best-effort by contract: `describe()` re-emits `settings/document-updated`
+  // and surfaces a failing listener as an AggregateError. A host-side
+  // listener failure must not escape into the caller — at boot that caller
+  // is runTui's synchronous path.
+  let descriptors: Array<{ ns: string; value: unknown; revision: number }>
+  try {
+    descriptors = settings.describe()
+  } catch {
+    return undefined
+  }
+  const descriptor = descriptors.find(d => d.ns === ORCHESTRATOR_CONFIG_NS)
   return descriptor === undefined ? undefined : { value: descriptor.value, revision: descriptor.revision }
 }
 

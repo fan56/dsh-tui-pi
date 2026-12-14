@@ -131,3 +131,9 @@ jobs:
 
       - name: Boot smoke (real dsh host, scratch profile)
         run: node scripts/smoke-boot.mjs
+
+      # PTY readiness regression: the piped smoke above proves the tree loads,
+      # this one proves the TUI actually stays up on a Linux tty (theme TDZ
+      # boot race). The script self-skips with exit 0 where tmux is absent.
+      - name: Boot smoke under a PTY (Linux, alternate-screen readiness)
+        run: node scripts/smoke-boot-pty.mjs
