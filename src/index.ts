@@ -468,6 +468,7 @@ export function apply(ctx: Context, config: TuiSettings): void {
       // terminal in raw mode — the disposer never registers, so nothing ever
       // restores the TTY. Clean up and rethrow so cordis logs the error
       // instead of silently leaking the TUI.
+      console.error('[dsh-tui-pi] render effect failed:', error)
       handle?.dispose()
       handle = undefined
       throw error
@@ -1076,7 +1077,15 @@ export function apply(ctx: Context, config: TuiSettings): void {
       }, 25)
       timer.unref?.()
     }
-    applyWorkspaceAutoActivationAtBoot()
+    // First attempt off runTui's synchronous path: once the settings service is
+    // already mounted the attempt calls settings.describe(), whose first pass
+    // re-emits `settings/document-updated` for every namespace — including
+    // `dsh-tui`, whose hot-apply sink reaches `applyTheme` while that const is
+    // still in its temporal dead zone (ReferenceError → AggregateError → the
+    // render effect's catch tears the just-started TUI down, and cordis 4.2
+    // never re-runs a failed effect). Next tick: runTui has returned.
+    const bootActivation = setTimeout(() => applyWorkspaceAutoActivationAtBoot(), 0)
+    bootActivation.unref?.()
     // Preset memory's creation-time leg: seed the remembered selection so the
     // FIRST session creation (the lazy create on the first submitted prompt)
     // records `meta.agentPreset` — without this the launch selection would be

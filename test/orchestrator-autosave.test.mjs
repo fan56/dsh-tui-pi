@@ -67,6 +67,26 @@ test('autoActivateSelection: enabled cwd yields the virtual route, other cwd und
   assert.equal(autoActivateSelection({ get: () => undefined }, CWD), undefined)
 })
 
+// Regression guard for the Linux boot unload: settings.describe() re-emits
+// `settings/document-updated`, and a failing host listener (the theme sink
+// reaching applyTheme during its TDZ) surfaces as an AggregateError. At boot
+// this call sits on runTui's synchronous path, so it must degrade to undefined
+// instead of throwing into the render effect. Platform-independent by design.
+test('autoActivateSelection: a describe() that throws AggregateError degrades to undefined without throwing', () => {
+  const settings = {
+    describe() {
+      throw new AggregateError(
+        [new Error('settings/document-updated listener failed')],
+        'applyTheme temporal dead zone',
+      )
+    },
+    async mutate() {},
+  }
+  let result
+  assert.doesNotThrow(() => { result = autoActivateSelection(ctxWith(settings), CWD) })
+  assert.equal(result, undefined)
+})
+
 test('rememberActivation: writes one workspace-enabled op at the current revision', async () => {
   const settings = fakeSettings(orcValues({}))
   await rememberActivation(ctxWith(settings), CWD)
