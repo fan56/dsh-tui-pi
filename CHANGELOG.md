@@ -1,5 +1,10 @@
 # Changelog
 
+## 3.3.2 (2026-12-15)
+
+### Changed
+- **0.3.0-rc.2 wave**: devDeps `@deepseek-ai/*` exact pins `0.3.0-rc.1` → `0.3.0-rc.2` (5 entries); peer ranges unchanged; static host pin in CI/release workflows moved to `0.3.0-rc.2`; lockfile `pnpm-lock.yaml` regenerated against registry.npmjs.org. Zero runtime/code changes. Verified against isolated `@deepseek-ai/dsh@0.3.0-rc.2` closure; not published in this wave.
+
 All notable changes to dsh-tui-pi are documented here, grouped by release.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/);
 this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).

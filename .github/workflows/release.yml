@@ -66,7 +66,7 @@ jobs:
           # BUMP RULE: raising SUPPORTED must land in the SAME PR that adapts
           # src/ to the new host closure (this workflow compiles, tests and
           # publishes against it).
-          SUPPORTED='0.3.0-rc.1'
+          SUPPORTED='0.3.0-rc.2'
           # Policy (2026-12-12, incident): the closure is PINNED to the
           # supported rc — floating is retired. On 2026-12-12 upstream put
           # 0.3.0-rc.1 on `next`; newest-of(latest,next) picked it and broke

@@ -10,7 +10,7 @@ jobs:
     steps:
       - name: Report newer dsh dist-tags
         run: |
-          PIN='0.3.0-rc.1'
+          PIN='0.3.0-rc.2'
           TAGS=$(npm view @deepseek-ai/dsh dist-tags --json)
           NEWER=$(PIN="$PIN" TAGS="$TAGS" node -e '
             const tags=JSON.parse(process.env.TAGS), pin=process.env.PIN;
