@@ -20,7 +20,7 @@ IMAGE="${IMAGE:-localhost/dsh-tui-pi-e2e:latest}"
 # SUPPORTED must land in the SAME PR that adapts the source to the
 # new host closure (this driver builds and runs the e2e suite against
 # it). Policy (2026-12-12): rolling is retired.
-DSH_VERSION='0.3.0-rc.1'
+DSH_VERSION='0.3.0-rc.2'
 printf '==> dsh closure: %s\n' "$DSH_VERSION"
 
 # The fresh-machine onboarding scenario (80 pass B) installs the dsh host
