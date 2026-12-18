@@ -105,7 +105,7 @@ function isLoadableAttachment(attachment: UnknownObject): attachment is UnknownO
 }
 
 function finiteDimension(value: unknown): number | undefined {
-  return typeof value === 'number' && Number.isFinite(value) ? value : undefined
+  return typeof value === 'number' && Number.isFinite(value) && value > 0 ? value : undefined
 }
 
 /** Verified stored bytes — the slice of dsh-attachment-local's result we use. */

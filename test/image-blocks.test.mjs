@@ -160,22 +160,84 @@ test('malformed attachment objects degrade to the unavailable note without templ
   }
 })
 
-test('a loadable ref without dimensions renders the compact loading note', async () => {
+test('a ref with attachmentId but no mediaType degrades without calling the reader', async () => {
   const doc = new Container()
+  let loads = 0
   renderImageAttachments(
     doc,
-    [{ type: 'image', attachment: { attachmentId: 'sha256-' + 'b'.repeat(64), mediaType: 'image/png' } }],
+    [{ type: 'image', attachment: { attachmentId: 'sha256-' + 'c'.repeat(64) } }],
     darkTheme,
     {
       root: '/fake/root',
-      read: () => new Promise(() => {}),
+      read: () => {
+        loads++
+        return Promise.resolve({ data: new Uint8Array([1]) })
+      },
       requestRender: () => {},
     },
   )
-  const out = stripAnsi(doc.children[0].render(200).join('\n'))
-  assert.ok(out.includes('loading'), `loading placeholder present (${out})`)
-  assert.ok(!out.includes('{width}') && !out.includes('{height}'), 'no dimension placeholders')
-  assert.ok(!out.includes('('), 'no empty dimension parentheses')
+  await settle()
+  const out = stripAnsi(doc.children.map(child => child.render(200).join('\n')).join('\n'))
+  assert.ok(out.includes('unavailable'), `missing mediaType degrades (${out})`)
+  assert.ok(out.includes('sha256-'), 'display name falls back to the attachmentId')
+  assert.ok(!out.includes('{name}') && !out.includes('{width}') && !out.includes('{height}'))
+  assert.equal(loads, 0, 'missing mediaType never reaches the reader')
+})
+
+test('a malformed ref alongside a good image renders both slots without duplicates', async () => {
+  const doc = new Container()
+  const renderer = new TranscriptRenderer(doc, darkTheme, () => {})
+  __setImageReaderForTest(() => Promise.resolve({ data: new Uint8Array([1]) }))
+  try {
+    renderer.applyEvent({
+      type: 'user/message',
+      data: {
+        content: [
+          { type: 'text', text: 'look at this' },
+          { type: 'image', attachment: {} },
+          imageBlock(),
+        ],
+        source: { kind: 'user' },
+      },
+      ts: 0,
+      seq: 1,
+    })
+    const text = doc.children.map(child => stripAnsi(child.render(200).join('\n'))).join('\n')
+    assert.equal(text.split('▎ look at this').length - 1, 1, 'text bubble rendered exactly once')
+    assert.equal(text.split('🖼 photo.png — loading').length - 1, 1, 'good image placeholder rendered once')
+    assert.equal(text.split('unavailable').length - 1, 1, 'malformed slot renders one unavailable note')
+    assert.ok(!text.includes('{name}') && !text.includes('{width}') && !text.includes('{height}'))
+    await settle()
+    const settled = doc.children.map(child => stripAnsi(child.render(200).join('\n'))).join('\n')
+    assert.equal((settled.match(/photo\.png/g) ?? []).length, 1, 'good image settles exactly once')
+    assert.equal(settled.split('unavailable').length - 1, 1, 'no duplicated unavailable note after settle')
+  } finally {
+    __setImageReaderForTest(undefined)
+  }
+})
+
+test('a loadable ref without dimensions renders the compact loading note', async () => {
+  for (const dims of [{}, { width: 0, height: 240 }, { width: 320, height: -1 }]) {
+    const doc = new Container()
+    renderImageAttachments(
+      doc,
+      [{
+        type: 'image',
+        attachment: { attachmentId: 'sha256-' + 'b'.repeat(64), mediaType: 'image/png', ...dims },
+      }],
+      darkTheme,
+      {
+        root: '/fake/root',
+        read: () => new Promise(() => {}),
+        requestRender: () => {},
+      },
+    )
+    const out = stripAnsi(doc.children[0].render(200).join('\n'))
+    assert.ok(out.includes('loading'), `loading placeholder present (${out})`)
+    assert.ok(!out.includes('{width}') && !out.includes('{height}'), 'no dimension placeholders')
+    assert.ok(!out.includes('('), 'no empty dimension parentheses')
+    assert.ok(!out.includes('×'), 'no non-positive dimensions rendered')
+  }
 })
 
 test('a reader that resolves malformed data degrades to unavailable without unhandled rejection', async () => {
