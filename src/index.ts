@@ -123,6 +123,7 @@ import { openRepairConfirmDialog } from './repair-dialog.ts'
 import { projectKeyFor } from './session-dir.ts'
 import { SessionAlreadyOwnedError } from '@deepseek-ai/dsh-session-persistence'
 import { emitNotice } from './notice-bridge.ts'
+import { runRelayoutGuarded } from './relayout.ts'
 import { applySubagentPolicy } from './subagent-policy.ts'
 import { installSubagentStatusTool } from './subagent-status-tool.ts'
 import { createJevAttentionSource } from './attention-jev.ts'
@@ -898,7 +899,7 @@ export function apply(ctx: Context, config: TuiSettings): void {
       if (relayoutTimer !== undefined) clearTimeout(relayoutTimer)
       relayoutTimer = setTimeout(() => {
         relayoutTimer = undefined
-        renderer.relayout()
+        runRelayoutGuarded(renderer, emitNotice)
       }, 0)
     }
     process.stdout.on('resize', onResize)
