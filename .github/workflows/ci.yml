@@ -3,9 +3,9 @@
 #
 # The dsh CLI closure is PINNED to the supported rc line (SUPPORTED =
 # 0.3.0-rc.4 in the install step below). It is an explicit constant, never
-# derived from package.json (devDependencies pin 0.2.2-rc.2 and the peer
-# floors sit at >=0.2.2-rc.1 — both lag the line this source actually
-# targets) and never floated across dist-tags. History: the retired `alpha`
+# derived from package.json (devDependencies pin 0.3.0-rc.4 and the peer
+# floors sit at >=0.3.0-rc.1 — the peer range still admits older rc hosts)
+# and never floated across dist-tags. History: the retired `alpha`
 # tag was filtered out on 2026-09-03 (policy 2026-09-03); rc kept floating
 # via newest-of(latest,next) until 2026-12-12, when upstream put
 # 0.3.0-rc.1 on `next`, the float picked it, and compile broke against the
@@ -58,9 +58,9 @@ jobs:
       - name: Install dsh CLI (pinned to the supported 0.3.0-rc.4 line; wave-pinned closure)
         run: |
           # The supported dsh host is an explicit constant, NOT derived from
-          # package.json: devDependencies pin 0.2.2-rc.2 and the peer floors
-          # sit at >=0.2.2-rc.1 — both lag the line this source actually
-          # targets, so any derivation would compute the wrong version.
+          # package.json: devDependencies pin 0.3.0-rc.4 and the peer floors
+          # sit at >=0.3.0-rc.1 — the range still admits older rc hosts, so
+          # any derivation would not pin the exact line.
           # BUMP RULE: raising SUPPORTED must land in the SAME PR that adapts
           # src/ to the new host closure (this workflow compiles, tests and
           # boot-smokes against it).

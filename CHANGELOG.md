@@ -7,7 +7,7 @@
 - **Settings page tolerates null schema description/comment** (#27). `fieldDescription` dereferenced `raw['en']` when a schema carried an explicit `null` for either field; null now falls back to the existing empty value; an explicit null `pattern` or non-array `badges` are ignored instead of throwing. Reported by @amazon-yu in #27.
 
 ### Changed
-- **0.3.0-rc.4 wave**: devDeps `@deepseek-ai/*` exact pins `0.3.0-rc.2` → `0.3.0-rc.4` (5 entries); peer ranges unchanged; static host pin in CI/release workflows (and the canary baseline pin) moved to `0.3.0-rc.4`, as did `DSH_VERSION` in `e2e/run-e2e.sh`; lockfile `pnpm-lock.yaml` regenerated against registry.npmjs.org. Zero runtime/code changes. Verified against the isolated `@deepseek-ai/dsh@0.3.0-rc.4` closure.
+- **0.3.0-rc.4 wave**: devDeps `@deepseek-ai/*` exact pins `0.3.0-rc.2` → `0.3.0-rc.4` (5 entries) and devDep `@deepseek-ai/cordis` aligned `4.2.0` → `4.2.1` with the rc.4 `~4.2.1` peer range; peer ranges unchanged; static host pin in CI/release workflows (and the canary baseline pin) moved to `0.3.0-rc.4`, as did `DSH_VERSION` in `e2e/run-e2e.sh`; lockfile `pnpm-lock.yaml` regenerated against registry.npmjs.org. Zero runtime/code changes. Verified against the isolated `@deepseek-ai/dsh@0.3.0-rc.4` closure.
 
 ## 3.3.2 (2026-12-15)
 

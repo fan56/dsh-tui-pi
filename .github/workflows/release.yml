@@ -60,9 +60,9 @@ jobs:
         # rule (SUPPORTED moves only in the same PR as the host adaptation).
         run: |
           # The supported dsh host is an explicit constant, NOT derived from
-          # package.json: devDependencies pin 0.2.2-rc.2 and the peer floors
-          # sit at >=0.2.2-rc.1 — both lag the line this source actually
-          # targets, so any derivation would compute the wrong version.
+          # package.json: devDependencies pin 0.3.0-rc.4 and the peer floors
+          # sit at >=0.3.0-rc.1 — the range still admits older rc hosts, so
+          # any derivation would not pin the exact line.
           # BUMP RULE: raising SUPPORTED must land in the SAME PR that adapts
           # src/ to the new host closure (this workflow compiles, tests and
           # publishes against it).
