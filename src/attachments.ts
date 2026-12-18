@@ -52,10 +52,13 @@ export interface ImageBlockLike {
 }
 
 export function isImageBlock(block: unknown): block is ImageBlockLike {
+  if (typeof block !== 'object' || block === null) return false
+  const candidate = block as { type?: unknown; attachment?: unknown }
   return (
-    typeof block === 'object' && block !== null
-    && (block as { type?: unknown }).type === 'image'
-    && typeof (block as { attachment?: unknown }).attachment === 'object'
+    candidate.type === 'image'
+    && typeof candidate.attachment === 'object'
+    && candidate.attachment !== null
+    && !Array.isArray(candidate.attachment)
   )
 }
 
@@ -116,6 +119,14 @@ export function renderImageAttachments(
   const shown = blocks.slice(0, MAX_IMAGES_PER_MESSAGE)
   for (const block of shown) {
     const slot = new Container()
+    const attachment = (block as { attachment?: unknown } | null)?.attachment
+    if (typeof attachment !== 'object' || attachment === null || Array.isArray(attachment)) {
+      // Contract: never throw. A block whose attachment is missing/null/non-object
+      // degrades to the same unavailable note as a failed load, with a generic name.
+      slot.addChild(muted(t('misc.attachment.unavailable', { name: 'image', code: '' })))
+      doc.addChild(slot)
+      continue
+    }
     const name = block.attachment.name ?? block.attachment.attachmentId
     const placeholder = muted(t('misc.attachment.loading', {
       name,

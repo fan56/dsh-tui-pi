@@ -30,7 +30,7 @@ import {
   renderImageAttachments,
 } from '../lib/attachments.js'
 import { TranscriptRenderer } from '../lib/messages.js'
-import { darkTheme } from '../lib/theme/index.js'
+import { darkTheme, lightTheme } from '../lib/theme/index.js'
 
 const stripAnsi = line => line.replace(/\x1b\[[0-9;]*m/g, '')
 
@@ -83,8 +83,59 @@ test('isImageBlock accepts image blocks and rejects everything else', () => {
   assert.equal(isImageBlock(imageBlock()), true)
   assert.equal(isImageBlock({ type: 'text', text: 'hi' }), false)
   assert.equal(isImageBlock({ type: 'image' }), false, 'image without attachment is not a block')
+  assert.equal(isImageBlock({ type: 'image', attachment: null }), false, 'null attachment is not a block')
+  assert.equal(isImageBlock({ type: 'image', attachment: 'sha256-abc' }), false, 'string attachment is not a block')
+  assert.equal(isImageBlock({ type: 'image', attachment: [] }), false, 'array attachment is not a block')
   assert.equal(isImageBlock(null), false)
   assert.equal(isImageBlock('image'), false)
+})
+
+test('renderImageAttachments degrades a null attachment to the unavailable note (never throws)', async () => {
+  const doc = new Container()
+  assert.doesNotThrow(() => {
+    renderImageAttachments(doc, [{ type: 'image', attachment: null }], darkTheme, {
+      root: '/fake/root',
+      read: () => Promise.resolve({ data: new Uint8Array([1]) }),
+      requestRender: () => {},
+    })
+  })
+  await settle()
+  const out = stripAnsi(doc.children.map(child => child.render(200).join('\n')).join('\n'))
+  assert.ok(out.includes('unavailable'), `degraded to an unavailable note (${out})`)
+  assert.ok(out.includes('🖼'), 'note reuses the image note shape')
+})
+
+test('a user/message event with a null attachment renders text, skips the image, and replays cleanly', async () => {
+  const doc = new Container()
+  const renderer = new TranscriptRenderer(doc, darkTheme, () => {})
+  __setImageReaderForTest(() => Promise.resolve({ data: new Uint8Array([1]) }))
+  try {
+    assert.doesNotThrow(() => {
+      renderer.applyEvent({
+        type: 'user/message',
+        data: {
+          content: [{ type: 'text', text: 'look at this' }, { type: 'image', attachment: null }],
+          source: { kind: 'user' },
+        },
+        ts: 0,
+        seq: 1,
+      })
+    })
+    await settle()
+    const text = doc.children.map(child => stripAnsi(child.render(200).join('\n'))).join('\n')
+    assert.ok(text.includes('▎ look at this'), 'message text still renders')
+    assert.ok(!text.includes('🖼'), 'null-attachment image block renders no image node')
+
+    // Regression: the bad event stays in the replay buffer; relayout/setTheme
+    // replay it and must not throw either.
+    assert.doesNotThrow(() => { renderer.relayout() })
+    assert.doesNotThrow(() => { renderer.setTheme(lightTheme) })
+    const replayed = doc.children.map(child => stripAnsi(child.render(200).join('\n'))).join('\n')
+    assert.ok(replayed.includes('▎ look at this'), 'text survives replay')
+    assert.ok(!replayed.includes('🖼'), 'no image node after replay')
+  } finally {
+    __setImageReaderForTest(undefined)
+  }
 })
 
 test('placeholder renders synchronously; a successful load swaps in the Image component', async () => {
