@@ -446,7 +446,7 @@ export function fieldDescription(node: SchemaNode, userOverride: boolean): strin
   const parts: string[] = []
   const raw = meta.description ?? meta.comment
   if (typeof raw === 'string') parts.push(raw)
-  else if (raw !== undefined && typeof raw === 'object') {
+  else if (raw !== undefined && raw !== null && typeof raw === 'object') {
     parts.push(raw['en'] ?? raw[''] ?? Object.values(raw)[0] ?? '')
   }
   if (meta.required === true) parts.push(t('settingsui.meta.required'))

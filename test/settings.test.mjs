@@ -119,6 +119,19 @@ test('fieldDescription surfaces meta markers', () => {
   assert.ok(boundText.includes('deprecated'))
 })
 
+test('fieldDescription tolerates null description/comment without throwing', () => {
+  // Some plugin schemas carry an explicit null description/comment; the
+  // settings page must render those rows as if the meta were absent.
+  const nullDescription = { type: 'string', meta: { description: null, comment: null } }
+  assert.doesNotThrow(() => fieldDescription(nullDescription, false))
+  assert.equal(fieldDescription(nullDescription, false), '')
+  const nullComment = { type: 'string', meta: { comment: null } }
+  assert.doesNotThrow(() => fieldDescription(nullComment, false))
+  assert.equal(fieldDescription(nullComment, false), '')
+  const dictNull = { type: 'string', meta: { description: null } }
+  assert.equal(fieldDescription(dictNull, false), '')
+})
+
 const KNOWN_NS = [
   'permission',
   'dsh-tui',
