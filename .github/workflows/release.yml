@@ -52,21 +52,21 @@ jobs:
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
 
-      - name: Install dsh CLI (pinned to the supported 0.3.0-rc.1 line; wave-pinned closure)
-        # The plugin targets the dsh 0.3.0-rc.1 line; the release gate
+      - name: Install dsh CLI (pinned to the supported 0.3.0-rc.4 line; wave-pinned closure)
+        # The plugin targets the dsh 0.3.0-rc.4 line; the release gate
         # compiles, tests and publishes against exactly that closure — the
         # host line a fresh install of this plugin line will run on. See
         # ci.yml for the pinning policy, the incident history and the bump
         # rule (SUPPORTED moves only in the same PR as the host adaptation).
         run: |
           # The supported dsh host is an explicit constant, NOT derived from
-          # package.json: devDependencies pin 0.2.2-rc.2 and the peer floors
-          # sit at >=0.2.2-rc.1 — both lag the line this source actually
-          # targets, so any derivation would compute the wrong version.
+          # package.json: devDependencies pin 0.3.0-rc.4 and the peer floors
+          # sit at >=0.3.0-rc.1 — the range still admits older rc hosts, so
+          # any derivation would not pin the exact line.
           # BUMP RULE: raising SUPPORTED must land in the SAME PR that adapts
           # src/ to the new host closure (this workflow compiles, tests and
           # publishes against it).
-          SUPPORTED='0.3.0-rc.2'
+          SUPPORTED='0.3.0-rc.4'
           # Policy (2026-12-12, incident): the closure is PINNED to the
           # supported rc — floating is retired. On 2026-12-12 upstream put
           # 0.3.0-rc.1 on `next`; newest-of(latest,next) picked it and broke
@@ -111,7 +111,7 @@ jobs:
             ' "$ver" "$dir"
             (cd "$dir" && npm install --no-audit --no-fund >/dev/null)
           }
-          echo "dsh closure: ${DSH_VERSION} (pinned to the supported 0.3.0-rc.1 line)"
+          echo "dsh closure: ${DSH_VERSION} (pinned to the supported 0.3.0-rc.4 line)"
           install_dsh "$DSH_VERSION" "$DSH_DIR" || { echo "::error:: dsh@${DSH_VERSION} won't install — fix the upstream publish wave or bump SUPPORTED in the same PR as the host adaptation"; exit 1; }
           # Later steps (link-dsh-closure, boot smoke) use the scratch CLI.
           echo "${DSH_DIR}/node_modules/.bin" >> "$GITHUB_PATH"

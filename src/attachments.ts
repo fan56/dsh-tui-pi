@@ -38,25 +38,74 @@ export function attachmentsRoot(home: string = dshHome()): string {
   return join(home, 'attachments', 'v1')
 }
 
+/**
+ * The image attachment reference shape dsh carries in user-message content
+ * (structural). The guard only proves `attachment` is a non-null object, so
+ * fields stay `unknown` until the render path validates them.
+ */
+export interface ImageAttachmentLike {
+  attachmentId?: unknown
+  mediaType?: unknown
+  bytes?: unknown
+  width?: unknown
+  height?: unknown
+  name?: unknown
+}
+
 /** The image block shape dsh carries in user-message content (structural). */
 export interface ImageBlockLike {
   type: 'image'
-  attachment: {
-    attachmentId: string
-    mediaType: string
-    bytes: number
-    width: number
-    height: number
-    name?: string
-  }
+  attachment: ImageAttachmentLike
+}
+
+/** The subset of a reference that is worth handing to the byte reader. */
+interface LoadableAttachment extends ImageAttachmentLike {
+  attachmentId: string
+  mediaType: string
 }
 
 export function isImageBlock(block: unknown): block is ImageBlockLike {
+  if (typeof block !== 'object' || block === null) return false
+  const candidate = block as { type?: unknown; attachment?: unknown }
   return (
-    typeof block === 'object' && block !== null
-    && (block as { type?: unknown }).type === 'image'
-    && typeof (block as { attachment?: unknown }).attachment === 'object'
+    candidate.type === 'image'
+    && typeof candidate.attachment === 'object'
+    && candidate.attachment !== null
+    && !Array.isArray(candidate.attachment)
   )
+}
+
+function nonEmptyString(value: unknown): string | undefined {
+  return typeof value === 'string' && value.trim() !== '' ? value : undefined
+}
+
+/** Non-empty display name, else the id, else the localized generic label. */
+function attachmentDisplayName(attachment: UnknownObject | undefined): string {
+  return nonEmptyString(attachment?.name)
+    ?? nonEmptyString(attachment?.attachmentId)
+    ?? t('misc.attachment.unnamed')
+}
+
+type UnknownObject = Record<string, unknown>
+
+function asObject(value: unknown): UnknownObject | undefined {
+  return typeof value === 'object' && value !== null && !Array.isArray(value)
+    ? value as UnknownObject
+    : undefined
+}
+
+/**
+ * Whether a reference is worth handing to the reader. `readImageFile` needs
+ * a non-empty `attachmentId` for the object path and a non-empty `mediaType`
+ * for the Image component; anything else can only fail later.
+ */
+function isLoadableAttachment(attachment: UnknownObject): attachment is UnknownObject & LoadableAttachment {
+  return nonEmptyString(attachment.attachmentId) !== undefined
+    && nonEmptyString(attachment.mediaType) !== undefined
+}
+
+function finiteDimension(value: unknown): number | undefined {
+  return typeof value === 'number' && Number.isFinite(value) && value > 0 ? value : undefined
 }
 
 /** Verified stored bytes — the slice of dsh-attachment-local's result we use. */
@@ -116,15 +165,30 @@ export function renderImageAttachments(
   const shown = blocks.slice(0, MAX_IMAGES_PER_MESSAGE)
   for (const block of shown) {
     const slot = new Container()
-    const name = block.attachment.name ?? block.attachment.attachmentId
-    const placeholder = muted(t('misc.attachment.loading', {
-      name,
-      width: block.attachment.width,
-      height: block.attachment.height,
-    }))
+    const attachment = asObject((block as { attachment?: unknown } | null)?.attachment)
+    const name = attachmentDisplayName(attachment)
+    if (attachment === undefined || !isLoadableAttachment(attachment)) {
+      // Contract: never throw. A block whose attachment is missing/null/non-object
+      // or lacks the fields the reader needs degrades straight to the unavailable
+      // note — no loading placeholder, no unvalidated template values.
+      slot.addChild(muted(t('misc.attachment.unavailable', { name, code: '' })))
+      doc.addChild(slot)
+      continue
+    }
+    const width = finiteDimension(attachment.width)
+    const height = finiteDimension(attachment.height)
+    const placeholder = muted(
+      width !== undefined && height !== undefined
+        ? t('misc.attachment.loading', { name, width, height })
+        : t('misc.attachment.loadingNoSize', { name }),
+    )
     slot.addChild(placeholder)
     doc.addChild(slot)
-    void loadImageSlot(slot, placeholder, block, { read, root, requestRender, muted, imageTheme })
+    void loadImageSlot(slot, placeholder, {
+      ref: attachment,
+      name,
+      filename: nonEmptyString(attachment.name),
+    }, { read, root, requestRender, muted, imageTheme })
   }
   if (blocks.length > shown.length) {
     doc.addChild(muted(t('misc.attachment.more', { n: blocks.length - shown.length })))
@@ -141,7 +205,7 @@ export function renderImageAttachments(
 async function loadImageSlot(
   slot: Container,
   placeholder: Text,
-  block: ImageBlockLike,
+  image: { ref: LoadableAttachment; name: string; filename: string | undefined },
   deps: {
     read: AttachmentReader
     root: string
@@ -150,25 +214,25 @@ async function loadImageSlot(
     imageTheme: { fallbackColor: (str: string) => string }
   },
 ): Promise<void> {
-  const name = block.attachment.name ?? block.attachment.attachmentId
-  let loaded: StoredImage
+  let component: Image
   try {
-    loaded = await deps.read(deps.root, block.attachment)
+    const loaded = await deps.read(deps.root, image.ref)
+    if (typeof loaded !== 'object' || loaded === null || !(loaded.data instanceof Uint8Array)) {
+      throw new TypeError('Malformed attachment read result.')
+    }
+    // Everything after the await (base64 + Image construction) stays inside
+    // the try so a malformed result degrades instead of rejecting unhandled.
+    const base64 = Buffer.from(loaded.data).toString('base64')
+    component = new Image(base64, image.ref.mediaType, deps.imageTheme, { filename: image.filename })
   } catch (error) {
     const code = (error as { code?: string } | undefined)?.code
       ?? (error as { detailCode?: string } | undefined)?.detailCode
     slot.removeChild(placeholder)
-    slot.addChild(deps.muted(t('misc.attachment.unavailable', { name, code: code ? ` (${code})` : '' })))
+    slot.addChild(deps.muted(t('misc.attachment.unavailable', { name: image.name, code: code ? ` (${code})` : '' })))
     try { deps.requestRender() } catch { /* TUI already disposed */ }
     return
   }
-  const base64 = Buffer.from(loaded.data).toString('base64')
   slot.removeChild(placeholder)
-  slot.addChild(new Image(
-    base64,
-    block.attachment.mediaType,
-    deps.imageTheme,
-    { filename: block.attachment.name },
-  ))
+  slot.addChild(component)
   try { deps.requestRender() } catch { /* TUI already disposed */ }
 }

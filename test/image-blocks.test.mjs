@@ -30,7 +30,7 @@ import {
   renderImageAttachments,
 } from '../lib/attachments.js'
 import { TranscriptRenderer } from '../lib/messages.js'
-import { darkTheme } from '../lib/theme/index.js'
+import { darkTheme, lightTheme } from '../lib/theme/index.js'
 
 const stripAnsi = line => line.replace(/\x1b\[[0-9;]*m/g, '')
 
@@ -83,8 +83,212 @@ test('isImageBlock accepts image blocks and rejects everything else', () => {
   assert.equal(isImageBlock(imageBlock()), true)
   assert.equal(isImageBlock({ type: 'text', text: 'hi' }), false)
   assert.equal(isImageBlock({ type: 'image' }), false, 'image without attachment is not a block')
+  assert.equal(isImageBlock({ type: 'image', attachment: null }), false, 'null attachment is not a block')
+  assert.equal(isImageBlock({ type: 'image', attachment: 'sha256-abc' }), false, 'string attachment is not a block')
+  assert.equal(isImageBlock({ type: 'image', attachment: [] }), false, 'array attachment is not a block')
   assert.equal(isImageBlock(null), false)
   assert.equal(isImageBlock('image'), false)
+})
+
+test('renderImageAttachments degrades a null attachment to the unavailable note (never throws)', async () => {
+  const doc = new Container()
+  assert.doesNotThrow(() => {
+    renderImageAttachments(doc, [{ type: 'image', attachment: null }], darkTheme, {
+      root: '/fake/root',
+      read: () => Promise.resolve({ data: new Uint8Array([1]) }),
+      requestRender: () => {},
+    })
+  })
+  await settle()
+  const out = stripAnsi(doc.children.map(child => child.render(200).join('\n')).join('\n'))
+  assert.ok(out.includes('unavailable'), `degraded to an unavailable note (${out})`)
+  assert.ok(out.includes('🖼'), 'note reuses the image note shape')
+})
+
+test('a user/message event with a null attachment renders text, skips the image, and replays cleanly', async () => {
+  const doc = new Container()
+  const renderer = new TranscriptRenderer(doc, darkTheme, () => {})
+  __setImageReaderForTest(() => Promise.resolve({ data: new Uint8Array([1]) }))
+  try {
+    assert.doesNotThrow(() => {
+      renderer.applyEvent({
+        type: 'user/message',
+        data: {
+          content: [{ type: 'text', text: 'look at this' }, { type: 'image', attachment: null }],
+          source: { kind: 'user' },
+        },
+        ts: 0,
+        seq: 1,
+      })
+    })
+    await settle()
+    const text = doc.children.map(child => stripAnsi(child.render(200).join('\n'))).join('\n')
+    assert.ok(text.includes('▎ look at this'), 'message text still renders')
+    assert.ok(!text.includes('🖼'), 'null-attachment image block renders no image node')
+
+    // Regression: the bad event stays in the replay buffer; relayout/setTheme
+    // replay it and must not throw either.
+    assert.doesNotThrow(() => { renderer.relayout() })
+    assert.doesNotThrow(() => { renderer.setTheme(lightTheme) })
+    const replayed = doc.children.map(child => stripAnsi(child.render(200).join('\n'))).join('\n')
+    assert.ok(replayed.includes('▎ look at this'), 'text survives replay')
+    assert.ok(!replayed.includes('🖼'), 'no image node after replay')
+  } finally {
+    __setImageReaderForTest(undefined)
+  }
+})
+
+test('malformed attachment objects degrade to the unavailable note without template leftovers', async () => {
+  for (const attachment of [{}, { attachmentId: 1 }]) {
+    const doc = new Container()
+    let loads = 0
+    renderImageAttachments(doc, [{ type: 'image', attachment }], darkTheme, {
+      root: '/fake/root',
+      read: () => {
+        loads++
+        return Promise.resolve({ data: new Uint8Array([1]) })
+      },
+      requestRender: () => {},
+    })
+    await settle()
+    const out = stripAnsi(doc.children.map(child => child.render(200).join('\n')).join('\n'))
+    assert.ok(out.includes('unavailable'), `malformed ref degrades (${out})`)
+    assert.ok(!out.includes('{name}'), 'no raw {name} placeholder')
+    assert.ok(!out.includes('{width}'), 'no raw {width} placeholder')
+    assert.ok(!out.includes('{height}'), 'no raw {height} placeholder')
+    assert.equal(loads, 0, 'malformed ref never reaches the reader')
+  }
+})
+
+test('a ref with attachmentId but no mediaType degrades without calling the reader', async () => {
+  const doc = new Container()
+  let loads = 0
+  renderImageAttachments(
+    doc,
+    [{ type: 'image', attachment: { attachmentId: 'sha256-' + 'c'.repeat(64) } }],
+    darkTheme,
+    {
+      root: '/fake/root',
+      read: () => {
+        loads++
+        return Promise.resolve({ data: new Uint8Array([1]) })
+      },
+      requestRender: () => {},
+    },
+  )
+  await settle()
+  const out = stripAnsi(doc.children.map(child => child.render(200).join('\n')).join('\n'))
+  assert.ok(out.includes('unavailable'), `missing mediaType degrades (${out})`)
+  assert.ok(out.includes('sha256-'), 'display name falls back to the attachmentId')
+  assert.ok(!out.includes('{name}') && !out.includes('{width}') && !out.includes('{height}'))
+  assert.equal(loads, 0, 'missing mediaType never reaches the reader')
+})
+
+test('a malformed ref alongside a good image renders both slots without duplicates', async () => {
+  const doc = new Container()
+  const renderer = new TranscriptRenderer(doc, darkTheme, () => {})
+  __setImageReaderForTest(() => Promise.resolve({ data: new Uint8Array([1]) }))
+  try {
+    renderer.applyEvent({
+      type: 'user/message',
+      data: {
+        content: [
+          { type: 'text', text: 'look at this' },
+          { type: 'image', attachment: {} },
+          imageBlock(),
+        ],
+        source: { kind: 'user' },
+      },
+      ts: 0,
+      seq: 1,
+    })
+    const text = doc.children.map(child => stripAnsi(child.render(200).join('\n'))).join('\n')
+    assert.equal(text.split('▎ look at this').length - 1, 1, 'text bubble rendered exactly once')
+    assert.equal(text.split('🖼 photo.png — loading').length - 1, 1, 'good image placeholder rendered once')
+    assert.equal(text.split('unavailable').length - 1, 1, 'malformed slot renders one unavailable note')
+    assert.ok(!text.includes('{name}') && !text.includes('{width}') && !text.includes('{height}'))
+    await settle()
+    const settled = doc.children.map(child => stripAnsi(child.render(200).join('\n'))).join('\n')
+    assert.equal((settled.match(/photo\.png/g) ?? []).length, 1, 'good image settles exactly once')
+    assert.equal(settled.split('unavailable').length - 1, 1, 'no duplicated unavailable note after settle')
+  } finally {
+    __setImageReaderForTest(undefined)
+  }
+})
+
+test('a loadable ref without dimensions renders the compact loading note', async () => {
+  for (const dims of [{}, { width: 0, height: 240 }, { width: 320, height: -1 }]) {
+    const doc = new Container()
+    renderImageAttachments(
+      doc,
+      [{
+        type: 'image',
+        attachment: { attachmentId: 'sha256-' + 'b'.repeat(64), mediaType: 'image/png', ...dims },
+      }],
+      darkTheme,
+      {
+        root: '/fake/root',
+        read: () => new Promise(() => {}),
+        requestRender: () => {},
+      },
+    )
+    const out = stripAnsi(doc.children[0].render(200).join('\n'))
+    assert.ok(out.includes('loading'), `loading placeholder present (${out})`)
+    assert.ok(!out.includes('{width}') && !out.includes('{height}'), 'no dimension placeholders')
+    assert.ok(!out.includes('('), 'no empty dimension parentheses')
+    assert.ok(!out.includes('×'), 'no non-positive dimensions rendered')
+  }
+})
+
+test('a reader that resolves malformed data degrades to unavailable without unhandled rejection', async () => {
+  const doc = new Container()
+  const unhandled = []
+  const onUnhandled = reason => { unhandled.push(reason) }
+  process.on('unhandledRejection', onUnhandled)
+  try {
+    renderImageAttachments(doc, [imageBlock()], darkTheme, {
+      root: '/fake/root',
+      read: () => Promise.resolve({}),
+      requestRender: () => {},
+    })
+    await settle()
+    assert.deepEqual(unhandled, [], 'no unhandled rejection from the fire-and-forget slot')
+    const out = stripAnsi(doc.children[0].render(200).join('\n'))
+    assert.ok(out.includes('unavailable'), `malformed read result degrades (${out})`)
+  } finally {
+    process.off('unhandledRejection', onUnhandled)
+  }
+})
+
+test('a null-attachment block alongside a good image renders the text and only the good image', async () => {
+  const doc = new Container()
+  const renderer = new TranscriptRenderer(doc, darkTheme, () => {})
+  __setImageReaderForTest(() => Promise.resolve({ data: new Uint8Array([1]) }))
+  try {
+    renderer.applyEvent({
+      type: 'user/message',
+      data: {
+        content: [
+          { type: 'text', text: 'look at this' },
+          { type: 'image', attachment: null },
+          imageBlock(),
+        ],
+        source: { kind: 'user' },
+      },
+      ts: 0,
+      seq: 1,
+    })
+    const text = doc.children.map(child => stripAnsi(child.render(200).join('\n'))).join('\n')
+    assert.equal(text.split('▎ look at this').length - 1, 1, 'text bubble rendered exactly once')
+    assert.equal(text.split('🖼 photo.png — loading').length - 1, 1, 'good image placeholder rendered once')
+    assert.ok(!text.includes('unavailable'), 'the dropped null block renders no unavailable note')
+    await settle()
+    const settled = doc.children.map(child => stripAnsi(child.render(200).join('\n'))).join('\n')
+    assert.ok(settled.includes('photo.png'), 'good image still settles')
+    assert.equal((settled.match(/photo\.png/g) ?? []).length, 1, 'no duplicate image rendering')
+  } finally {
+    __setImageReaderForTest(undefined)
+  }
 })
 
 test('placeholder renders synchronously; a successful load swaps in the Image component', async () => {
