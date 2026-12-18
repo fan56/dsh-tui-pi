@@ -454,11 +454,13 @@ export function fieldDescription(node: SchemaNode, userOverride: boolean): strin
   if (meta.min !== undefined) parts.push(t('settingsui.meta.min', { value: meta.min }))
   if (meta.max !== undefined) parts.push(t('settingsui.meta.max', { value: meta.max }))
   if (meta.step !== undefined) parts.push(t('settingsui.meta.step', { value: meta.step }))
-  if (meta.pattern !== undefined) parts.push(t('settingsui.meta.pattern', { value: meta.pattern.source }))
+  if (typeof meta.pattern?.source === 'string') parts.push(t('settingsui.meta.pattern', { value: meta.pattern.source }))
   if (meta.role === 'secret') parts.push(t('settingsui.meta.secret'))
   if (meta.disabled === true) parts.push(t('settingsui.meta.disabled'))
-  for (const badge of meta.badges ?? []) {
-    if (typeof badge.text === 'string') parts.push(badge.text)
+  if (Array.isArray(meta.badges)) {
+    for (const badge of meta.badges) {
+      if (typeof badge?.text === 'string') parts.push(badge.text)
+    }
   }
   if (userOverride) parts.push(t('settingsui.meta.userSet'))
   return parts.filter(part => part !== '').join(' · ')

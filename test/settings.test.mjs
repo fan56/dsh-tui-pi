@@ -128,8 +128,28 @@ test('fieldDescription tolerates null description/comment without throwing', () 
   const nullComment = { type: 'string', meta: { comment: null } }
   assert.doesNotThrow(() => fieldDescription(nullComment, false))
   assert.equal(fieldDescription(nullComment, false), '')
-  const dictNull = { type: 'string', meta: { description: null } }
-  assert.equal(fieldDescription(dictNull, false), '')
+  // A null description falls back to a string comment; localized objects keep
+  // their existing en → '' → first-value behavior.
+  const nullDescriptionWithComment = { type: 'string', meta: { description: null, comment: 'Fallback comment' } }
+  assert.equal(fieldDescription(nullDescriptionWithComment, false), 'Fallback comment')
+  const localized = { type: 'string', meta: { description: { en: 'English desc', 'zh-CN': '中文' } } }
+  assert.equal(fieldDescription(localized, false), 'English desc')
+  const emptyKey = { type: 'string', meta: { description: { '': 'Generic desc' } } }
+  assert.equal(fieldDescription(emptyKey, false), 'Generic desc')
+})
+
+test('fieldDescription tolerates a null pattern', () => {
+  const node = { type: 'string', meta: { pattern: null } }
+  assert.doesNotThrow(() => fieldDescription(node, false))
+  assert.equal(fieldDescription(node, false), '')
+})
+
+test('fieldDescription tolerates non-array badges', () => {
+  for (const badges of ['nope', null, { text: 'x' }]) {
+    const node = { type: 'string', meta: { badges } }
+    assert.doesNotThrow(() => fieldDescription(node, false))
+    assert.equal(fieldDescription(node, false), '')
+  }
 })
 
 const KNOWN_NS = [
