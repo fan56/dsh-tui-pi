@@ -242,6 +242,8 @@
   "btw.notice.idle": "/btw はターン実行中に並行して質問するためのものです — 今はメインラインがアイドルなので、直接質問してください。",
   "btw.notice.usage": "使い方: /btw <質問> — メインタスクの実行中に補助質問をします。回答は一時オーバーレイにストリーミング表示され、セッションには保存されません。",
   "misc.attachment.loading": "🖼 {name} — 読み込み中（{width}×{height}）",
+  "misc.attachment.loadingNoSize": "🖼 {name} — 読み込み中",
+  "misc.attachment.unnamed": "画像",
   "misc.attachment.more": "🖼 +{n} 枚の画像は未表示",
   "misc.attachment.unavailable": "🖼 {name} — 利用不可{code}",
   "misc.todos.title": "● ToDo ",

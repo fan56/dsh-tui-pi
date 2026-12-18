@@ -242,6 +242,8 @@
   "btw.notice.idle": "/btw answers alongside a running turn — the main line is idle, so just ask directly.",
   "btw.notice.usage": "Usage: /btw <question> — ask a side question while the main task runs. The answer streams into a temporary overlay and is not kept in the session.",
   "misc.attachment.loading": "🖼 {name} — loading ({width}×{height})",
+  "misc.attachment.loadingNoSize": "🖼 {name} — loading",
+  "misc.attachment.unnamed": "image",
   "misc.attachment.more": "🖼 +{n} more images not shown",
   "misc.attachment.unavailable": "🖼 {name} — unavailable{code}",
   "misc.todos.title": "● Todos ",

@@ -242,6 +242,8 @@
   "btw.notice.idle": "/btw는 메인 작업이 실행 중일 때 곁가지 질문을 하는 명령입니다 — 메인 라인이 유휴 상태이니 바로 질문하세요.",
   "btw.notice.usage": "사용법: /btw <질문> — 메인 작업이 실행되는 동안 곁가지 질문을 합니다. 답변은 임시 오버레이에 스트리밍되며 세션에는 저장되지 않습니다.",
   "misc.attachment.loading": "🖼 {name} — 로딩 중 ({width}×{height})",
+  "misc.attachment.loadingNoSize": "🖼 {name} — 로딩 중",
+  "misc.attachment.unnamed": "이미지",
   "misc.attachment.more": "🖼 +{n}개 이미지 미표시",
   "misc.attachment.unavailable": "🖼 {name} — 사용 불가{code}",
   "misc.todos.title": "● 할 일 ",

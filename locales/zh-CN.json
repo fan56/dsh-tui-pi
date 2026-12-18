@@ -242,6 +242,8 @@
   "btw.notice.idle": "/btw 是在主任务运行时旁路提问的——现在主线空闲，直接问就行。",
   "btw.notice.usage": "用法：/btw <问题> —— 在主任务运行时旁路提一个问题。回答流式显示在临时浮层里，不保留在会话中。",
   "misc.attachment.loading": "🖼 {name}——加载中（{width}×{height}）",
+  "misc.attachment.loadingNoSize": "🖼 {name}——加载中",
+  "misc.attachment.unnamed": "图片",
   "misc.attachment.more": "🖼 还有 {n} 张图片未显示",
   "misc.attachment.unavailable": "🖼 {name}——无法加载{code}",
   "misc.todos.title": "● 待办 ",

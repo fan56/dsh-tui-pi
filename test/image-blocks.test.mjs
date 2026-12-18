@@ -138,6 +138,97 @@ test('a user/message event with a null attachment renders text, skips the image,
   }
 })
 
+test('malformed attachment objects degrade to the unavailable note without template leftovers', async () => {
+  for (const attachment of [{}, { attachmentId: 1 }]) {
+    const doc = new Container()
+    let loads = 0
+    renderImageAttachments(doc, [{ type: 'image', attachment }], darkTheme, {
+      root: '/fake/root',
+      read: () => {
+        loads++
+        return Promise.resolve({ data: new Uint8Array([1]) })
+      },
+      requestRender: () => {},
+    })
+    await settle()
+    const out = stripAnsi(doc.children.map(child => child.render(200).join('\n')).join('\n'))
+    assert.ok(out.includes('unavailable'), `malformed ref degrades (${out})`)
+    assert.ok(!out.includes('{name}'), 'no raw {name} placeholder')
+    assert.ok(!out.includes('{width}'), 'no raw {width} placeholder')
+    assert.ok(!out.includes('{height}'), 'no raw {height} placeholder')
+    assert.equal(loads, 0, 'malformed ref never reaches the reader')
+  }
+})
+
+test('a loadable ref without dimensions renders the compact loading note', async () => {
+  const doc = new Container()
+  renderImageAttachments(
+    doc,
+    [{ type: 'image', attachment: { attachmentId: 'sha256-' + 'b'.repeat(64), mediaType: 'image/png' } }],
+    darkTheme,
+    {
+      root: '/fake/root',
+      read: () => new Promise(() => {}),
+      requestRender: () => {},
+    },
+  )
+  const out = stripAnsi(doc.children[0].render(200).join('\n'))
+  assert.ok(out.includes('loading'), `loading placeholder present (${out})`)
+  assert.ok(!out.includes('{width}') && !out.includes('{height}'), 'no dimension placeholders')
+  assert.ok(!out.includes('('), 'no empty dimension parentheses')
+})
+
+test('a reader that resolves malformed data degrades to unavailable without unhandled rejection', async () => {
+  const doc = new Container()
+  const unhandled = []
+  const onUnhandled = reason => { unhandled.push(reason) }
+  process.on('unhandledRejection', onUnhandled)
+  try {
+    renderImageAttachments(doc, [imageBlock()], darkTheme, {
+      root: '/fake/root',
+      read: () => Promise.resolve({}),
+      requestRender: () => {},
+    })
+    await settle()
+    assert.deepEqual(unhandled, [], 'no unhandled rejection from the fire-and-forget slot')
+    const out = stripAnsi(doc.children[0].render(200).join('\n'))
+    assert.ok(out.includes('unavailable'), `malformed read result degrades (${out})`)
+  } finally {
+    process.off('unhandledRejection', onUnhandled)
+  }
+})
+
+test('a null-attachment block alongside a good image renders the text and only the good image', async () => {
+  const doc = new Container()
+  const renderer = new TranscriptRenderer(doc, darkTheme, () => {})
+  __setImageReaderForTest(() => Promise.resolve({ data: new Uint8Array([1]) }))
+  try {
+    renderer.applyEvent({
+      type: 'user/message',
+      data: {
+        content: [
+          { type: 'text', text: 'look at this' },
+          { type: 'image', attachment: null },
+          imageBlock(),
+        ],
+        source: { kind: 'user' },
+      },
+      ts: 0,
+      seq: 1,
+    })
+    const text = doc.children.map(child => stripAnsi(child.render(200).join('\n'))).join('\n')
+    assert.equal(text.split('▎ look at this').length - 1, 1, 'text bubble rendered exactly once')
+    assert.equal(text.split('🖼 photo.png — loading').length - 1, 1, 'good image placeholder rendered once')
+    assert.ok(!text.includes('unavailable'), 'the dropped null block renders no unavailable note')
+    await settle()
+    const settled = doc.children.map(child => stripAnsi(child.render(200).join('\n'))).join('\n')
+    assert.ok(settled.includes('photo.png'), 'good image still settles')
+    assert.equal((settled.match(/photo\.png/g) ?? []).length, 1, 'no duplicate image rendering')
+  } finally {
+    __setImageReaderForTest(undefined)
+  }
+})
+
 test('placeholder renders synchronously; a successful load swaps in the Image component', async () => {
   const doc = new Container()
   const renders = []
