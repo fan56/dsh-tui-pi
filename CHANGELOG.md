@@ -1,5 +1,11 @@
 # Changelog
 
+## 3.3.3 (2026-12-18)
+
+### Fixed
+- **Image blocks with a null attachment no longer crash the transcript** (#27). `isImageBlock` treated `null` as an object, so `{ type: 'image', attachment: null }` passed the guard and `renderImageAttachments` threw `TypeError: Cannot read properties of null (reading 'name')`. The bad event stayed in the replay buffer, making `relayout()` / `setTheme()` throw again and failing `/resume`. `isImageBlock` now requires a non-null, non-array object attachment, and `renderImageAttachments` itself degrades malformed blocks to the muted unavailable note instead of throwing (it is exported with a never-throws contract). Reported by @amazon-yu in #27.
+- **Settings page tolerates null schema description/comment** (#27). `fieldDescription` dereferenced `raw['en']` when a schema carried an explicit `null` for either field; null now falls back to the existing empty value. Reported by @amazon-yu in #27.
+
 ## 3.3.2 (2026-12-15)
 
 ### Changed
