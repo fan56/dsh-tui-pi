@@ -1,5 +1,13 @@
 # Changelog
 
+## 3.4.1 (2026-12-21)
+
+### Changed
+- **Planner todos expanded by default.** Closed Planner and Review phase cards
+  now render their full todo checklist expanded instead of collapsing to a
+  1-line summary. Removed the now-unused `orc.card.plannerTodoCollapsed` and
+  `orc.card.reviewTodoCollapsed` locale keys across all 4 locales.
+
 ## 3.4.0 (2026-12-21)
 
 ### Added

@@ -624,7 +624,7 @@ test('planner todo_write updates planner phase card without polluting sessionTod
   assert.match(liveLines, /Read state\.ts/)
   assert.match(liveLines, /Draft plan/)
 
-  // Handoff R0 freezes handoffPlan and collapses planner todos to 1 line
+  // Handoff R0 freezes handoffPlan and renders closed planner todos expanded by default
   const handoffR0 = fold.apply({
     seq: 4, time: 30, type: ORCHESTRATOR_ROLE_RECORD, ignorable: true,
     data: {
@@ -643,7 +643,8 @@ test('planner todo_write updates planner phase card without polluting sessionTod
   assert.equal(closedR0.handoffNotes, '')
   const r0Text = new OrchestratorPhaseCardComponent(closedR0, () => lightTheme).render(80).map(stripAnsi).join('\n')
   assert.match(r0Text, /2\/2/)
-  assert.doesNotMatch(r0Text, /Read state\.ts/, 'closed planner todos collapse to 1 line')
+  assert.match(r0Text, /Read state\.ts/, 'closed planner todos render expanded by default')
+  assert.match(r0Text, /Draft plan/, 'closed planner todos render expanded by default')
   assert.match(r0Text, /Ship Feature/)
 
   // Review R1 send-back freezes handoffNotes and shows notes + plan heading
