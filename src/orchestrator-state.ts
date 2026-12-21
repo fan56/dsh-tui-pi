@@ -155,6 +155,8 @@ export interface OrchestratorPhaseCardEntry {
   phase: RoleActivity | null
   phaseSteps: number | null
   streamPreview?: string
+  handoffPlan?: string
+  handoffNotes?: string
 }
 
 export interface OrchestratorFinalCardEntry {
@@ -813,10 +815,11 @@ export class OrchestratorStateFold {
       if (this.state.role === null) return { updatedCards, changed: false }
       const nextTodos = parseTodoItems((event.data as { todos?: unknown } | undefined)?.todos)
       if (nextTodos === null) return { updatedCards, changed: false }
-      const activeCard = this.state.role === 'executor' && this.state.activeCard !== null
+      const activeCard = this.state.activeCard !== null
         ? { ...this.state.activeCard, todos: nextTodos }
-        : this.state.activeCard
-      this.state = { ...this.state, sessionTodos: nextTodos, activeCard }
+        : null
+      const sessionTodos = this.state.role === 'executor' ? nextTodos : this.state.sessionTodos
+      this.state = { ...this.state, sessionTodos, activeCard }
       if (this.openPhase !== undefined && activeCard !== null) {
         this.openPhase.card = activeCard
         updatedCards.push(this.openPhase)
@@ -843,7 +846,14 @@ export class OrchestratorStateFold {
         if (this.state.role === null) return { updatedCards, changed: false }
         const sessionSteps = this.state.sessionSteps + 1
         if (this.state.role !== 'executor') {
-          this.state = { ...this.state, sessionSteps }
+          const activeCard = this.state.activeCard !== null
+            ? { ...this.state.activeCard, todos: activateFirstPendingTodo(this.state.activeCard.todos) }
+            : null
+          this.state = { ...this.state, sessionSteps, activeCard }
+          if (this.openPhase !== undefined && activeCard !== null) {
+            this.openPhase.card = activeCard
+            updatedCards.push(this.openPhase)
+          }
           return { updatedCards, changed: true }
         }
         const sessionTodos = activateFirstPendingTodo(this.state.sessionTodos)
@@ -880,7 +890,7 @@ export class OrchestratorStateFold {
                 return parsed === undefined ? null : parseTodoItems(parsed.todos)
               })()
             : null
-          if (parsedTodoList !== null && this.state.role !== null) {
+          if (parsedTodoList !== null && this.state.role === 'executor') {
             sessionTodos = parsedTodoList
           }
           if (activeCard !== null) {
@@ -896,9 +906,7 @@ export class OrchestratorStateFold {
               const items = parseAskQuestions(event.data.arguments)
               if (items !== null) asks = [...asks, { callId, items }]
             }
-            const todos = parsedTodoList !== null && this.state.role === 'executor'
-              ? parsedTodoList
-              : activeCard.todos
+            const todos = parsedTodoList !== null ? parsedTodoList : activeCard.todos
             activeCard = { ...activeCard, latestTool, asks, todos }
           }
         }
@@ -1091,6 +1099,10 @@ export class OrchestratorStateFold {
         this.openPhase.closed = true
         this.openPhase.closeTime = event.time
         this.openPhase.closedReason = record.reason
+        if (this.openPhase.role === 'planner' && record.reason === 'handoff') {
+          this.openPhase.handoffPlan = record.plan ?? ''
+          this.openPhase.handoffNotes = record.notes ?? ''
+        }
         if (record.closedCard !== undefined) this.openPhase.card = record.closedCard
         if (record.phase !== undefined) this.openPhase.phase = record.phase
         if (record.phaseSteps !== undefined) this.openPhase.phaseSteps = record.phaseSteps
