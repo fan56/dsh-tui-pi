@@ -602,3 +602,68 @@ test('DshSessionBridge: getRemoteWatchId() is undefined while driving its own se
   await bridge.ensureAgent()
   assert.equal(bridge.getRemoteWatchId(), undefined, 'owning a session is not watching one')
 })
+
+test('planner todo_write updates planner phase card without polluting sessionTodos, and handoff freezes plan/notes', () => {
+  const fold = new OrchestratorStateFold()
+  const opened = fold.apply(makeRoleEvent(1, 10, 'planner', 'activate', null, { provider: 'anthropic', model: 'opus', reasoningEffort: 'high' }))
+  assert.ok(opened.openedCard)
+
+  fold.apply({
+    seq: 2, time: 20, type: 'todo/write', surfaceOp: 'append',
+    data: { todos: [{ content: 'Read state.ts', status: 'pending' }, { content: 'Draft plan', status: 'pending' }] },
+  })
+  assert.equal(fold.getState().activeCard.todos.length, 2)
+  assert.deepEqual(fold.getState().sessionTodos, [], 'planner todo_write must not pollute sessionTodos')
+
+  fold.apply({ seq: 3, time: 25, type: 'step/start', surfaceOp: 'append', data: {} })
+  assert.equal(fold.getState().activeCard.todos[0].status, 'in_progress')
+  assert.deepEqual(fold.getState().sessionTodos, [])
+
+  const livePlannerComp = new OrchestratorPhaseCardComponent(opened.openedCard, () => lightTheme)
+  const liveLines = livePlannerComp.render(80).map(stripAnsi).join('\n')
+  assert.match(liveLines, /Read state\.ts/)
+  assert.match(liveLines, /Draft plan/)
+
+  // Handoff R0 freezes handoffPlan and collapses planner todos to 1 line
+  const handoffR0 = fold.apply({
+    seq: 4, time: 30, type: ORCHESTRATOR_ROLE_RECORD, ignorable: true,
+    data: {
+      role: 'executor', reason: 'handoff', plan: '# Ship Feature\n\n## Steps\n1. Edit\n2. Verify', notes: null,
+      reviewRound: 0, prev: 'planner', selection: { provider: 'zai', model: 'glm-5.3' },
+      closedCard: {
+        openSeq: 1, role: 'planner', startedAt: 10, latestTool: null, asks: [],
+        todos: [{ no: 1, text: 'Read state.ts', status: 'completed' }, { no: 2, text: 'Draft plan', status: 'completed' }],
+        replies: [],
+      },
+    },
+  })
+  const closedR0 = handoffR0.updatedCards.find(c => c.kind === 'phase' && c.role === 'planner')
+  assert.ok(closedR0)
+  assert.equal(closedR0.handoffPlan, '# Ship Feature\n\n## Steps\n1. Edit\n2. Verify')
+  assert.equal(closedR0.handoffNotes, '')
+  const r0Text = new OrchestratorPhaseCardComponent(closedR0, () => lightTheme).render(80).map(stripAnsi).join('\n')
+  assert.match(r0Text, /2\/2/)
+  assert.doesNotMatch(r0Text, /Read state\.ts/, 'closed planner todos collapse to 1 line')
+  assert.match(r0Text, /Ship Feature/)
+
+  // Review R1 send-back freezes handoffNotes and shows notes + plan heading
+  const reviewOpen = fold.apply(makeRoleEvent(5, 40, 'planner', 'review', 'executor', { provider: 'anthropic', model: 'opus' }))
+  fold.apply({
+    seq: 6, time: 45, type: 'todo/write', surfaceOp: 'append',
+    data: { todos: [{ content: 'Check diff', status: 'completed' }] },
+  })
+  assert.deepEqual(fold.getState().sessionTodos.map(t => t.text), ['Edit', 'Verify'], 'review todo_write must preserve executor sessionTodos')
+  const handoffR1 = fold.apply({
+    seq: 7, time: 50, type: ORCHESTRATOR_ROLE_RECORD, ignorable: true,
+    data: {
+      role: 'executor', reason: 'handoff', plan: '# Ship Feature\n\n## Steps\n1. Edit\n2. Verify', notes: 'Fix missing edge case test.',
+      reviewRound: 1, prev: 'planner', selection: { provider: 'zai', model: 'glm-5.3' },
+    },
+  })
+  const closedR1 = handoffR1.updatedCards.find(c => c.kind === 'phase' && c.seq === 5)
+  assert.ok(closedR1)
+  const r1Text = new OrchestratorPhaseCardComponent(closedR1, () => lightTheme).render(80).map(stripAnsi).join('\n')
+  assert.match(r1Text, /Fix missing edge case test\./)
+  assert.match(r1Text, /# Ship Feature/)
+  assert.ok(reviewOpen.openedCard)
+})

@@ -1,5 +1,21 @@
 # Changelog
 
+## 3.4.0 (2026-12-21)
+
+### Added
+- **Planner Todo checklists and embedded Handoff output on phase cards.**
+  `OrchestratorPhaseCardComponent` now renders live Planner/Review Todo lists
+  (collapsing to a 1-line summary when sealed) and embeds `orchestrator_handoff`
+  output at the bottom of sealed Planner cards (R0 renders full `handoffPlan`
+  Markdown; R1+ renders `handoffNotes` Markdown plus the plan heading). Added
+  full 4-locale coverage (`zh-CN`, `en`, `ja`, `ko`) with literal `t()` calls.
+
+### Fixed
+- **Isolate `OrchestratorStateFold.sessionTodos` to Executor.** Planner
+  `todo/write` and `tool/call(todo_write)` now update `activeCard.todos` only
+  (and Planner `step/start` activates the first pending Planner todo) without
+  overwriting Executor plan progress in the Dock or Inspector.
+
 ## 3.3.3 (2026-12-18)
 
 ### Fixed

@@ -236,50 +236,66 @@ export class OrchestratorPhaseCardComponent implements Component {
     ]
 
     const card = entry.card
-    const todos = isExecutor ? card.todos : []
+    const todos = card.todos
     if (todos.length > 0) {
       const doneCount = todos.filter(item => item.status === 'completed').length
-      const titlePlain = t('orc.card.todoTitle')
-      const progPlain = t('orc.card.todoProgress', { done: String(doneCount), total: String(todos.length) })
-      const titleW = visibleWidth(titlePlain)
-      const progW = visibleWidth(progPlain)
-      if (titleW + 2 + progW <= innerWidth) {
-        const pad = ' '.repeat(innerWidth - titleW - progW)
-        lines.push(wrapBarLine(
-          `${ansiFg(p.fgMuted)}${titlePlain}${RESET}${pad}${ansiFg(p.fgSubtle)}${progPlain}${RESET}`,
-          barColor,
-        ))
+      const isReviewPhase = !isExecutor && (
+        entry.reason === 'review' || entry.reason === 'progress' || entry.reason === 'tool-failures'
+      )
+      if (!isExecutor && entry.closed) {
+        const todoParams = { done: String(doneCount), total: String(todos.length) }
+        const collapsedLabel = isReviewPhase
+          ? t('orc.card.reviewTodoCollapsed', todoParams)
+          : t('orc.card.plannerTodoCollapsed', todoParams)
+        const collapsedPlain = clipToWidth(`✓ ${collapsedLabel}`, innerWidth)
+        lines.push(wrapBarLine(`${ansiFg(p.fgSubtle)}${collapsedPlain}${RESET}`, barColor))
       } else {
-        lines.push(wrapBarLine(
-          `${ansiFg(p.fgMuted)}${clipToWidth(`${titlePlain} · ${progPlain}`, innerWidth)}${RESET}`,
-          barColor,
-        ))
-      }
-      for (const item of todos) {
-        const mark = item.status === 'completed' ? '✓' : item.status === 'in_progress' ? '◐' : '○'
-        const tag = item.status === 'completed'
-          ? t('orc.card.todoDone')
-          : item.status === 'in_progress'
-            ? t('orc.card.todoLive')
-            : t('orc.card.todoPending')
-        const prefix = `  ${mark} ${item.no}. `
-        const suffix = `  [${tag}]`
-        const textBudget = Math.max(4, innerWidth - visibleWidth(prefix) - visibleWidth(suffix))
-        const clippedText = clipToWidth(item.text.replace(/\s+/g, ' ').trim(), textBudget)
-        const itemColor = item.status === 'completed'
-          ? p.fgSubtle
-          : item.status === 'in_progress'
-            ? p.fgDefault
-            : p.fgMuted
-        const markColor = item.status === 'completed'
-          ? p.success
-          : item.status === 'in_progress'
-            ? p.attention
-            : p.fgSubtle
-        lines.push(wrapBarLine(
-          `  ${ansiFg(markColor)}${mark}${RESET} ${ansiFg(p.fgSubtle)}${item.no}.${RESET} ${ansiFg(itemColor)}${clippedText}${RESET}  ${ansiFg(markColor)}[${tag}]${RESET}`,
-          barColor,
-        ))
+        const titlePlain = isExecutor
+          ? t('orc.card.todoTitle')
+          : isReviewPhase
+            ? t('orc.card.reviewTodoTitle')
+            : t('orc.card.plannerTodoTitle')
+        const progPlain = t('orc.card.todoProgress', { done: String(doneCount), total: String(todos.length) })
+        const titleW = visibleWidth(titlePlain)
+        const progW = visibleWidth(progPlain)
+        if (titleW + 2 + progW <= innerWidth) {
+          const pad = ' '.repeat(innerWidth - titleW - progW)
+          lines.push(wrapBarLine(
+            `${ansiFg(isExecutor ? p.fgMuted : p.accent)}${titlePlain}${RESET}${pad}${ansiFg(p.fgSubtle)}${progPlain}${RESET}`,
+            barColor,
+          ))
+        } else {
+          lines.push(wrapBarLine(
+            `${ansiFg(isExecutor ? p.fgMuted : p.accent)}${clipToWidth(`${titlePlain} · ${progPlain}`, innerWidth)}${RESET}`,
+            barColor,
+          ))
+        }
+        for (const item of todos) {
+          const mark = item.status === 'completed' ? '✓' : item.status === 'in_progress' ? '◐' : '○'
+          const tag = item.status === 'completed'
+            ? t('orc.card.todoDone')
+            : item.status === 'in_progress'
+              ? t('orc.card.todoLive')
+              : t('orc.card.todoPending')
+          const prefix = `  ${mark} ${item.no}. `
+          const suffix = `  [${tag}]`
+          const textBudget = Math.max(4, innerWidth - visibleWidth(prefix) - visibleWidth(suffix))
+          const clippedText = clipToWidth(item.text.replace(/\s+/g, ' ').trim(), textBudget)
+          const itemColor = item.status === 'completed'
+            ? p.fgSubtle
+            : item.status === 'in_progress'
+              ? p.fgDefault
+              : p.fgMuted
+          const markColor = item.status === 'completed'
+            ? p.success
+            : item.status === 'in_progress'
+              ? (isExecutor ? p.attention : p.accent)
+              : p.fgSubtle
+          lines.push(wrapBarLine(
+            `  ${ansiFg(markColor)}${mark}${RESET} ${ansiFg(p.fgSubtle)}${item.no}.${RESET} ${ansiFg(itemColor)}${clippedText}${RESET}  ${ansiFg(markColor)}[${tag}]${RESET}`,
+            barColor,
+          ))
+        }
       }
     }
 
@@ -390,6 +406,33 @@ export class OrchestratorPhaseCardComponent implements Component {
         `${ansiFg(p.accent)}${labelPlain}${RESET} ${ansiFg(p.fgDefault)}${clipped}${RESET}`,
         barColor,
       ))
+    }
+
+    if (!isExecutor && entry.closed && entry.closedReason === 'handoff') {
+      const handoffNotes = (entry.handoffNotes ?? '').trim()
+      const handoffPlan = (entry.handoffPlan ?? '').trim()
+      if (handoffNotes !== '') {
+        lines.push(wrapBarLine(
+          `${ansiFg(p.attention)}▸ ${clipToWidth(t('orc.card.handoffNotesLabel'), Math.max(4, innerWidth - 2))}${RESET}`,
+          barColor,
+        ))
+        for (const mdLine of this.getMarkdown(handoffNotes, theme).render(innerWidth)) {
+          lines.push(wrapBarLine(mdLine, barColor))
+        }
+        if (handoffPlan !== '') {
+          const heading = (handoffPlan.split('\n').find(line => /^#\s+\S/.test(line)) ?? handoffPlan.split('\n')[0] ?? '').trim()
+          const linePlain = clipToWidth(`▸ ${t('orc.card.handoffFullPlanLabel')}: ${heading}`, innerWidth)
+          lines.push(wrapBarLine(`${ansiFg(p.fgSubtle)}${linePlain}${RESET}`, barColor))
+        }
+      } else if (handoffPlan !== '') {
+        lines.push(wrapBarLine(
+          `${ansiFg(p.accent)}▸ ${clipToWidth(t('orc.card.handoffPlanLabel'), Math.max(4, innerWidth - 2))}${RESET}`,
+          barColor,
+        ))
+        for (const mdLine of this.getMarkdown(handoffPlan, theme).render(innerWidth)) {
+          lines.push(wrapBarLine(mdLine, barColor))
+        }
+      }
     }
 
     if (entry.closed) {
