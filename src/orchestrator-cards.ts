@@ -242,60 +242,51 @@ export class OrchestratorPhaseCardComponent implements Component {
       const isReviewPhase = !isExecutor && (
         entry.reason === 'review' || entry.reason === 'progress' || entry.reason === 'tool-failures'
       )
-      if (!isExecutor && entry.closed) {
-        const todoParams = { done: String(doneCount), total: String(todos.length) }
-        const collapsedLabel = isReviewPhase
-          ? t('orc.card.reviewTodoCollapsed', todoParams)
-          : t('orc.card.plannerTodoCollapsed', todoParams)
-        const collapsedPlain = clipToWidth(`✓ ${collapsedLabel}`, innerWidth)
-        lines.push(wrapBarLine(`${ansiFg(p.fgSubtle)}${collapsedPlain}${RESET}`, barColor))
+      const titlePlain = isExecutor
+        ? t('orc.card.todoTitle')
+        : isReviewPhase
+          ? t('orc.card.reviewTodoTitle')
+          : t('orc.card.plannerTodoTitle')
+      const progPlain = t('orc.card.todoProgress', { done: String(doneCount), total: String(todos.length) })
+      const titleW = visibleWidth(titlePlain)
+      const progW = visibleWidth(progPlain)
+      if (titleW + 2 + progW <= innerWidth) {
+        const pad = ' '.repeat(innerWidth - titleW - progW)
+        lines.push(wrapBarLine(
+          `${ansiFg(isExecutor ? p.fgMuted : p.accent)}${titlePlain}${RESET}${pad}${ansiFg(p.fgSubtle)}${progPlain}${RESET}`,
+          barColor,
+        ))
       } else {
-        const titlePlain = isExecutor
-          ? t('orc.card.todoTitle')
-          : isReviewPhase
-            ? t('orc.card.reviewTodoTitle')
-            : t('orc.card.plannerTodoTitle')
-        const progPlain = t('orc.card.todoProgress', { done: String(doneCount), total: String(todos.length) })
-        const titleW = visibleWidth(titlePlain)
-        const progW = visibleWidth(progPlain)
-        if (titleW + 2 + progW <= innerWidth) {
-          const pad = ' '.repeat(innerWidth - titleW - progW)
-          lines.push(wrapBarLine(
-            `${ansiFg(isExecutor ? p.fgMuted : p.accent)}${titlePlain}${RESET}${pad}${ansiFg(p.fgSubtle)}${progPlain}${RESET}`,
-            barColor,
-          ))
-        } else {
-          lines.push(wrapBarLine(
-            `${ansiFg(isExecutor ? p.fgMuted : p.accent)}${clipToWidth(`${titlePlain} · ${progPlain}`, innerWidth)}${RESET}`,
-            barColor,
-          ))
-        }
-        for (const item of todos) {
-          const mark = item.status === 'completed' ? '✓' : item.status === 'in_progress' ? '◐' : '○'
-          const tag = item.status === 'completed'
-            ? t('orc.card.todoDone')
-            : item.status === 'in_progress'
-              ? t('orc.card.todoLive')
-              : t('orc.card.todoPending')
-          const prefix = `  ${mark} ${item.no}. `
-          const suffix = `  [${tag}]`
-          const textBudget = Math.max(4, innerWidth - visibleWidth(prefix) - visibleWidth(suffix))
-          const clippedText = clipToWidth(item.text.replace(/\s+/g, ' ').trim(), textBudget)
-          const itemColor = item.status === 'completed'
-            ? p.fgSubtle
-            : item.status === 'in_progress'
-              ? p.fgDefault
-              : p.fgMuted
-          const markColor = item.status === 'completed'
-            ? p.success
-            : item.status === 'in_progress'
-              ? (isExecutor ? p.attention : p.accent)
-              : p.fgSubtle
-          lines.push(wrapBarLine(
-            `  ${ansiFg(markColor)}${mark}${RESET} ${ansiFg(p.fgSubtle)}${item.no}.${RESET} ${ansiFg(itemColor)}${clippedText}${RESET}  ${ansiFg(markColor)}[${tag}]${RESET}`,
-            barColor,
-          ))
-        }
+        lines.push(wrapBarLine(
+          `${ansiFg(isExecutor ? p.fgMuted : p.accent)}${clipToWidth(`${titlePlain} · ${progPlain}`, innerWidth)}${RESET}`,
+          barColor,
+        ))
+      }
+      for (const item of todos) {
+        const mark = item.status === 'completed' ? '✓' : item.status === 'in_progress' ? '◐' : '○'
+        const tag = item.status === 'completed'
+          ? t('orc.card.todoDone')
+          : item.status === 'in_progress'
+            ? t('orc.card.todoLive')
+            : t('orc.card.todoPending')
+        const prefix = `  ${mark} ${item.no}. `
+        const suffix = `  [${tag}]`
+        const textBudget = Math.max(4, innerWidth - visibleWidth(prefix) - visibleWidth(suffix))
+        const clippedText = clipToWidth(item.text.replace(/\s+/g, ' ').trim(), textBudget)
+        const itemColor = item.status === 'completed'
+          ? p.fgSubtle
+          : item.status === 'in_progress'
+            ? p.fgDefault
+            : p.fgMuted
+        const markColor = item.status === 'completed'
+          ? p.success
+          : item.status === 'in_progress'
+            ? (isExecutor ? p.attention : p.accent)
+            : p.fgSubtle
+        lines.push(wrapBarLine(
+          `  ${ansiFg(markColor)}${mark}${RESET} ${ansiFg(p.fgSubtle)}${item.no}.${RESET} ${ansiFg(itemColor)}${clippedText}${RESET}  ${ansiFg(markColor)}[${tag}]${RESET}`,
+          barColor,
+        ))
       }
     }
 

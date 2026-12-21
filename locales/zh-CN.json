@@ -785,8 +785,6 @@
   "orc.card.todoTitle": "Planner 分配计划（Todo）",
   "orc.card.plannerTodoTitle": "规划清单（Todo）",
   "orc.card.reviewTodoTitle": "复核清单（Todo）",
-  "orc.card.plannerTodoCollapsed": "规划清单 · {done}/{total} 已完成",
-  "orc.card.reviewTodoCollapsed": "复核清单 · {done}/{total} 已完成",
   "orc.card.handoffPlanLabel": "交接输出 · Plan",
   "orc.card.handoffNotesLabel": "复核打回意见（Notes）",
   "orc.card.handoffFullPlanLabel": "完整计划（Plan）",

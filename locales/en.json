@@ -785,8 +785,6 @@
   "orc.card.todoTitle": "Plan checklist (Todo)",
   "orc.card.plannerTodoTitle": "Planning checklist (Todo)",
   "orc.card.reviewTodoTitle": "Review checklist (Todo)",
-  "orc.card.plannerTodoCollapsed": "Planning checklist · {done}/{total} completed",
-  "orc.card.reviewTodoCollapsed": "Review checklist · {done}/{total} completed",
   "orc.card.handoffPlanLabel": "Handoff · Plan",
   "orc.card.handoffNotesLabel": "Review send-back notes",
   "orc.card.handoffFullPlanLabel": "Full plan",

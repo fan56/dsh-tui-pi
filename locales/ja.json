@@ -785,8 +785,6 @@
   "orc.card.todoTitle": "計画チェックリスト (Todo)",
   "orc.card.plannerTodoTitle": "プランニングチェックリスト (Todo)",
   "orc.card.reviewTodoTitle": "レビューチェックリスト (Todo)",
-  "orc.card.plannerTodoCollapsed": "プランニング · {done}/{total} 完了",
-  "orc.card.reviewTodoCollapsed": "レビュー · {done}/{total} 完了",
   "orc.card.handoffPlanLabel": "引き継ぎ · Plan",
   "orc.card.handoffNotesLabel": "レビュー差し戻しメモ (Notes)",
   "orc.card.handoffFullPlanLabel": "計画全文 (Plan)",
