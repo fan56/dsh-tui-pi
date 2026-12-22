@@ -66,6 +66,51 @@ dsh-tui-pi    # 短格式：dst
 
 先记住这几个键：<kbd>Esc</kbd> <kbd>Esc</kbd> 停止一切 · <kbd>Ctrl+G</kbd> 打开 subagent 面板 · <kbd>Ctrl+Shift+F</kbd> 搜本会话 transcript。所有按键都可在 `~/.dsh/keybindings.json`（实时生效）或用 `/hotkeys` 交互式重映射。
 
+## 会话自动清理
+
+自 3.5.0 起，会话自动清理**默认关闭**。开启后，它会删除 `~/.dsh/sessions` 下超过 `maxAgeDays` 天未动、或排在最新 `maxCount` 个会话之外的整个会话目录。删除是物理删除、不可恢复，范围是整个 `~/.dsh/sessions` 目录——所有 profile 的会话都会受影响，不只是你当前启动的这个 profile。
+
+在 profile 的 `cordis.patch.yml`（`~/.dsh/profiles/<name>/cordis.patch.yml`）里改 `dsh-tui` entry，或在 TUI 里用 `/settings` 修改。
+
+开启：
+
+```yaml
+- id: dsh-tui
+  config:
+    retention:
+      enabled: true
+```
+
+调参（不写 `enabled` 时，显式设置任一数值键同样会开启清理）：
+
+```yaml
+- id: dsh-tui
+  config:
+    retention:
+      enabled: true
+      maxCount: 300
+      maxAgeDays: 90
+      minIdleHours: 72
+```
+
+关闭（`enabled: false` 优先于其他键；`maxCount: 0` 也能强制关闭）：
+
+```yaml
+- id: dsh-tui
+  config:
+    retention:
+      enabled: false
+```
+
+| 键 | 默认值 | 作用 |
+|---|---|---|
+| `retention.enabled` | `false` | 总开关；`true` 开启清理，`false` 关闭 |
+| `retention.maxCount` | `300` | 最多保留这么多个会话（`<= 0` 关闭清理） |
+| `retention.maxAgeDays` | `90` | 删除超过这么多天未活动的会话 |
+| `retention.minIdleHours` | `72` | 条数规则只清理空闲至少这么多小时的会话 |
+
+三个数值键有对应的环境变量：`DSH_TUI_RETENTION_MAX_COUNT`、`DSH_TUI_RETENTION_MAX_AGE_DAYS`、`DSH_TUI_RETENTION_MIN_IDLE_HOURS`（显式配置优先于 env）。显式设置任一合法值同样会开启清理；`enabled` 没有环境变量。
+
 ## Companion plugins 伴生插件
 
 <details>

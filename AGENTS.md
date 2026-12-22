@@ -189,8 +189,9 @@ skills-manager.ts /skills panel (standalone skill browser): ~/.agents/skills
                   never aborts the remaining pending changes, the panel
                   rescans either way with the summary riding above the
                   rows, and an applying gate blocks Space/Enter mid-batch
-retention.ts      startup session-log janitor: pure selector (keep 100 /
-                  30 days, 24h idle guard on the count rule, protected set
+retention.ts      startup session-log janitor (OFF by default): pure selector
+                  (keep 300 / 90 days, 72h idle guard on the count rule,
+                  protected set
                   = current session ∪ in-flight /resume target, both exempt
                   and slot-free) + store walk (skips symlinks, lstat
                   semantics) + one-by-one fs.rm runner (rm failure → failed
@@ -202,9 +203,10 @@ retention.ts      startup session-log janitor: pure selector (keep 100 /
                   _MIN_IDLE_HOURS env > defaults; precedence
                   settings > env > default, invalid settings emit one
                   notice each via the shared bridge and fall to the next
-                  level, invalid env falls back silently; MAX_COUNT<=0 at
-                  the winning layer disables — the escape hatch for
-                  long-lived read-attach processes); result surfaces once
+                  level, invalid env falls back silently; enabled by
+                  `retention.enabled` or any explicit valid numeric knob,
+                  MAX_COUNT<=0 at the winning layer forces off — the escape
+                  hatch for long-lived read-attach processes); result surfaces once
                   as a transient notice above the footer via the shared
                   notice bridge (emitNotice — src/notice-bridge.ts);
                   fire-and-forget in apply() behind a globalThis one-shot
@@ -285,7 +287,7 @@ docs/features/themes.md.
 ## Quality gates
 
 - `pnpm check` (tsc --noEmit) must stay 0 errors.
-- `pnpm test` runs **1635 tests** across 102 test files (per-file totals
+- `pnpm test` runs **1662 tests** across 102 test files (per-file totals
   below; verify after any new logic is added and update if numbers
   move. New pure logic → new test file under `test/` against built
   `lib/` (`node --test`, pretest builds). Update the totals and the
@@ -303,11 +305,11 @@ docs/features/themes.md.
   for these.
   - orchestrator-ui 19 + orchestrator-state 5 + orchestrator-config 16 + orchestrator-decision 8 + model-display 7 + orchestrator-autosave 8 (Orchestrator dock/cards/inspector display names, closed-phase Markdown replies, fold state, settings panel, per-workspace activation memory, replay/resume guards).
   - approval 17 + dialog-queue 6 (approval decisions, details, cancellation, resize, and modal serialization).
-  - ask-user 119 + subagent-policy 44 + btw 45 + subagent-viewer 42 + sessions 44 + retention 40 + skills 36 +
+  - ask-user 119 + subagent-policy 44 + btw 45 + subagent-viewer 42 + sessions 44 + retention 50 + skills 36 +
   - live 39 + history-viewer 33 + session-reconcile 33 + keymap 31 + model-profiles 31 + clipboard 26 + usage 26 + pending-echo 26 +
   - login 25 + ask-user-timeout 24 + log-repair 24 + panels 26 + skills-manager 24 + startup-info 24 +
     preset 22 + steer-flow 22 + theme 22 + model-list 21 +
-  - messages 20 + settings 21 + welcome 18 + provider-catalog 17 + agent-runtime 19 + hotkeys 16 + theme-canvas 16 + theme-settings 16 + agents 13 +
+  - messages 20 + settings 21 + welcome 18 + provider-catalog 17 + agent-runtime 19 + hotkeys 16 + theme-canvas 16 + theme-settings 24 + agents 13 +
   - text 15 + theme-registry 15 + external-widget-file 15 + agent-manager 14 + history 13 + footer-hints 13 +
     stop-dialog 12 + session-ch-cache 12 + image-blocks 12 + custom-provider 12 +
   - theme-switch 11 + preset-dialog 11 + preflight-projcache 12 + frame 11 +

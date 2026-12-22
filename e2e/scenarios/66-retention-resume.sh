@@ -456,7 +456,7 @@ ls -la \
   "$HOME/.dsh/sessions/$PROJ/a1e2f3a4-0007-4000-8000-00000000aa07/session.v4.jsonl.zstd" \
   "$HOME/.dsh/sessions/$PROJ/a1e2f3a4-0008-4000-8000-00000000aa08/session.v4.jsonl.zstd"
 
-# Plain launch — no retention/resume env. The picker's defaults (30d / 1KB)
+# Plain launch — no retention/resume env. The picker's defaults (90d / 1KB)
 # must drop stub (size) and keep alpha.
 start_tui ''
 wait_tui_up 120 || summary
