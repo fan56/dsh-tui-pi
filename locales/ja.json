@@ -30,6 +30,7 @@
   "settings.favoriteModels.description": "お気に入りのモデル（provider/id キー）。/model ピッカーの先頭に固定表示します",
   "settings.hiddenModels.description": "非表示のモデル（provider/id キー）。/model ピッカーの非表示セクションへ移動します",
   "settings.retention.description": "起動時の ~/.dsh/sessions セッションログ清掃（ここに明示した値は DSH_TUI_RETENTION_* 環境変数より優先）",
+  "settings.retention.enabled.description": "セッションログ保持のマスタースイッチ：既定は無効。true で起動時清掃を有効化（~/.dsh/sessions 配下のセッションディレクトリを丸ごと削除、復元不可）、false で無効化し数値キーより優先。未設定の場合、retention.* キーまたは DSH_TUI_RETENTION_* 環境変数が明示されていれば有効",
   "settings.retention.maxCount.description": "セッションログ保持: セッションは最大この数まで保持（<= 0 で清掃を無効化）。DSH_TUI_RETENTION_MAX_COUNT より優先。次回起動時に適用",
   "settings.retention.maxAgeDays.description": "セッションログ保持: この日数以上触れられていないログを削除（> 0）。DSH_TUI_RETENTION_MAX_AGE_DAYS より優先。次回起動時に適用",
   "settings.retention.minIdleHours.description": "セッションログ保持: 件数ルール専用のアイドル保護（時間単位、>= 0）。DSH_TUI_RETENTION_MIN_IDLE_HOURS より優先。次回起動時に適用",

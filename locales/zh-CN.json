@@ -30,6 +30,7 @@
   "settings.favoriteModels.description": "收藏的模型（provider/id 键），置顶在 /model 选择器顶部",
   "settings.hiddenModels.description": "隐藏的模型（provider/id 键），移入 /model 选择器的 Hidden 区",
   "settings.retention.description": "启动时清理 ~/.dsh/sessions 会话日志（这里显式写的值优先于 DSH_TUI_RETENTION_* 环境变量）",
+  "settings.retention.enabled.description": "会话日志保留总开关：默认关闭；true 开启启动清理（删除 ~/.dsh/sessions 下的整个会话目录，不可恢复），false 关闭并优先于各数值键；不设置时，显式写了任一 retention.* 键或 DSH_TUI_RETENTION_* 环境变量则视为开启",
   "settings.retention.maxCount.description": "会话日志保留：最多保留这么多会话（<= 0 关闭清理）；优先于 DSH_TUI_RETENTION_MAX_COUNT；下次启动生效",
   "settings.retention.maxAgeDays.description": "会话日志保留：删除超过这么多天未动的日志（> 0）；优先于 DSH_TUI_RETENTION_MAX_AGE_DAYS；下次启动生效",
   "settings.retention.minIdleHours.description": "会话日志保留：仅按条数规则时的空闲保护，单位小时（>= 0）；优先于 DSH_TUI_RETENTION_MIN_IDLE_HOURS；下次启动生效",

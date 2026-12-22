@@ -135,6 +135,7 @@ export const DEFAULT_SUBAGENT_LIMITS: SubagentLimits = Object.freeze({
 
 /** Grouped session-log retention knobs (see resolveRetentionConfig). */
 export interface RetentionSettings {
+  enabled: boolean
   maxCount: number
   maxAgeDays: number
   minIdleHours: number
@@ -292,6 +293,10 @@ export const Config = z.object({
     .description(t('settings.hiddenModels.description')),
   retention: z
     .object({
+      enabled: z
+        .boolean()
+        .default(false)
+        .description(t('settings.retention.enabled.description')),
       maxCount: z
         .number()
         .default(RETENTION_MAX_COUNT)
@@ -306,6 +311,7 @@ export const Config = z.object({
         .description(t('settings.retention.minIdleHours.description')),
     })
     .default({
+      enabled: false,
       maxCount: RETENTION_MAX_COUNT,
       maxAgeDays: RETENTION_MAX_AGE_DAYS,
       minIdleHours: RETENTION_MIN_IDLE_HOURS,
@@ -550,7 +556,7 @@ export function readRememberPreset(_ctx: Context): boolean {
  * RESOLVED value only).
  */
 export interface SessionManagementExplicit {
-  retention?: { maxCount?: unknown; maxAgeDays?: unknown; minIdleHours?: unknown }
+  retention?: { enabled?: unknown; maxCount?: unknown; maxAgeDays?: unknown; minIdleHours?: unknown }
   resume?: { maxAgeDays?: unknown; minBytes?: unknown }
 }
 
