@@ -70,7 +70,7 @@ dsh-tui-pi    # 短格式：dst
 
 自 3.5.0 起，会话自动清理**默认关闭**。开启后，它会删除 `~/.dsh/sessions` 下超过 `maxAgeDays` 天未动、或排在最新 `maxCount` 个会话之外的整个会话目录。删除是物理删除、不可恢复，范围是整个 `~/.dsh/sessions` 目录——所有 profile 的会话都会受影响，不只是你当前启动的这个 profile。
 
-在 profile 的 `cordis.patch.yml`（`~/.dsh/profiles/<name>/cordis.patch.yml`）里改 `dsh-tui` entry，或在 TUI 里用 `/settings` 修改。
+在 profile 的 `cordis.patch.yml`（`~/.dsh/profiles/<name>/cordis.patch.yml`）里改 `dsh-tui` entry。
 
 开启：
 

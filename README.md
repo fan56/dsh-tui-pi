@@ -70,7 +70,7 @@ Keys worth knowing first: <kbd>Esc</kbd> <kbd>Esc</kbd> stops everything · <kbd
 
 Since 3.5.0 the automatic session clean-up is **off by default**. When enabled, it deletes whole session directories under `~/.dsh/sessions` that are older than `maxAgeDays` or ranked beyond the `maxCount` newest sessions. Deletion is physical and irreversible, and the scope is the entire `~/.dsh/sessions` tree — every profile's sessions, not just the one you launched.
 
-Configure the `dsh-tui` entry in your profile's `cordis.patch.yml` (`~/.dsh/profiles/<name>/cordis.patch.yml`) or through `/settings` in the TUI.
+Configure the `dsh-tui` entry in your profile's `cordis.patch.yml` (`~/.dsh/profiles/<name>/cordis.patch.yml`).
 
 Enable it:
 

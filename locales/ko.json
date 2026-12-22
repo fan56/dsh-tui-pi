@@ -29,7 +29,7 @@
   "settings.rememberPreset.description": "워크스페이스별로 마지막 /preset 선택을 기억하여, 다음에 같은 디렉터리에서 시작할 때 그 프리셋으로 시작합니다 (서버 기본값 대신). false이면 항상 서버 측 기본 프리셋으로 시작합니다",
   "settings.favoriteModels.description": "즐겨찾기 모델 (provider/id 키) — /model 선택기 상단에 고정됩니다",
   "settings.hiddenModels.description": "숨긴 모델 (provider/id 키) — /model 선택기의 숨김 섹션으로 이동됩니다",
-  "settings.retention.description": "시작 시 ~/.dsh/sessions 세션 로그를 정리합니다 (여기에 명시한 값이 DSH_TUI_RETENTION_* 환경 변수보다 우선)",
+  "settings.retention.description": "~/.dsh/sessions 세션 로그 정리——기본값은 꺼짐, enabled를 true로 설정하면 활성화 (여기에 명시한 값이 DSH_TUI_RETENTION_* 환경 변수보다 우선)",
   "settings.retention.enabled.description": "세션 로그 보존 마스터 스위치: 기본값은 꺼짐. true면 시작 시 정리 활성화(~/.dsh/sessions 아래의 세션 디렉터리를 통째로 삭제, 복구 불가), false면 비활성화하며 숫자 키보다 우선. 설정하지 않으면 retention.* 키나 DSH_TUI_RETENTION_* 환경 변수가 명시된 경우 활성화",
   "settings.retention.maxCount.description": "세션 로그 보존: 최대 이 수만큼 세션을 유지합니다 (<= 0이면 정리기를 끕니다); DSH_TUI_RETENTION_MAX_COUNT보다 우선; 다음 시작 시 적용",
   "settings.retention.maxAgeDays.description": "세션 로그 보존: 이 일수보다 오래 손대지 않은 로그를 삭제합니다 (> 0); DSH_TUI_RETENTION_MAX_AGE_DAYS보다 우선; 다음 시작 시 적용",

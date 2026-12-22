@@ -23,8 +23,8 @@
   300 / 90 / 72 values with `enabled: false`.
 
 ### Added
-- **`retention.enabled` boolean setting** (schema default `false`, shown in
-  `/settings`). `true` enables the clean-up; `false` disables it and wins
+- **`retention.enabled` boolean setting** (schema default `false`, set in
+  the `dsh-tui` entry of the profile's `cordis.patch.yml`). `true` enables the clean-up; `false` disables it and wins
   over every numeric knob. When omitted, the clean-up turns on only if at
   least one numeric key is explicitly configured with a valid value
   (settings or `DSH_TUI_RETENTION_*` env); invalid values retry the existing
