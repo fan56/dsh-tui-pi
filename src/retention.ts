@@ -25,6 +25,11 @@
  * is what the user deliberately persisted, so it outranks the ambient
  * environment. Invalid values at the settings level surface once as a
  * notice (src/notice-bridge.ts) and fall to the next level.
+ *
+ * The pass is OFF by default: nothing is deleted or swept unless the user
+ * explicitly enables it (`dsh-tui.retention.enabled: true`), or has
+ * explicitly configured at least one numeric retention knob (settings or
+ * env) — the compatibility path for users who already tuned the thresholds.
  */
 
 import { readdir, rm, stat, unlink } from 'node:fs/promises'
@@ -70,7 +75,7 @@ export const RETENTION_MAX_COUNT = 300
  * one has its own twin knobs (`dsh-tui.resume.maxAgeDays` /
  * `DSH_TUI_RESUME_MAX_AGE_DAYS`).
  */
-export const RETENTION_MAX_AGE_DAYS = 30
+export const RETENTION_MAX_AGE_DAYS = 90
 
 const HOUR_MS = 60 * 60 * 1000
 const DAY_MS = 24 * HOUR_MS
@@ -86,7 +91,7 @@ const DAY_MS = 24 * HOUR_MS
  * Exported as hours because that is the unit the settings field and env
  * knob expose; the selector consumes the ms twin below.
  */
-export const RETENTION_MIN_IDLE_HOURS = 24
+export const RETENTION_MIN_IDLE_HOURS = 72
 
 /** The idle guard in ms — the unit `RetentionPolicy.minIdleMs` consumes. */
 export const RETENTION_MIN_IDLE_MS = RETENTION_MIN_IDLE_HOURS * HOUR_MS
@@ -108,9 +113,11 @@ export interface RetentionConfig {
   /** Count-rule-only idle guard, in ms (see RETENTION_MIN_IDLE_MS). */
   minIdleMs: number
   /**
-   * False = the whole pass is skipped. Set by a non-positive
-   * `DSH_TUI_RETENTION_MAX_COUNT` — the documented way to disable
-   * retention entirely.
+   * False = the whole pass is skipped (session deletion AND the
+   * projection-cache sweep). Resolved from `dsh-tui.retention.enabled`
+   * when set, otherwise inferred from whether any numeric retention knob
+   * was explicitly configured (settings or env). Defaults to false; a
+   * winning `maxCount <= 0` always forces it false.
    */
   enabled: boolean
 }
@@ -137,6 +144,7 @@ function finiteEnv(
  * ones are rejected by `resolveRetentionConfig` with one notice each.
  */
 export interface RetentionSettingsInput {
+  enabled?: unknown
   maxCount?: unknown
   maxAgeDays?: unknown
   minIdleHours?: unknown
@@ -151,7 +159,7 @@ export interface RetentionSettingsInput {
  */
 function explicitSetting(
   section: RetentionSettingsInput | undefined,
-  key: keyof RetentionSettingsInput,
+  key: 'maxCount' | 'maxAgeDays' | 'minIdleHours',
   accept: (value: number) => boolean,
 ): number | undefined {
   const raw = section?.[key]
@@ -167,6 +175,27 @@ function explicitSetting(
 }
 
 /**
+ * Narrow the explicit boolean `enabled` setting: `true`/`false` when
+ * present and well-typed, undefined when absent, `'invalid'` for any
+ * other value (one notice through the shared bridge). An invalid flag is
+ * treated as OFF by the caller — never as "absent, infer from knobs".
+ */
+function explicitEnabledSetting(
+  section: RetentionSettingsInput | undefined,
+): boolean | undefined | 'invalid' {
+  const raw = section?.enabled
+  if (raw === undefined) return undefined
+  if (typeof raw !== 'boolean') {
+    emitNotice(
+      `settings dsh-tui.retention.enabled: invalid value `
+      + `${JSON.stringify(raw)} — treating retention as disabled`,
+    )
+    return 'invalid'
+  }
+  return raw
+}
+
+/**
  * Resolve the retention knobs through the precedence chain — explicit
  * settings.yaml values (`dsh-tui.retention`) outrank the environment
  * variables, which outrank the defaults. Settings is what the user
@@ -176,6 +205,8 @@ function explicitSetting(
  * long-lived subagent) may read-ATTACH old sessions for weeks, and the
  * default "300 kept / 90 days" would delete the log under it.
  *
+ *   dsh-tui.retention.enabled       (no env twin)
+ *     master switch; boolean; absent infers from the numeric knobs below
  *   dsh-tui.retention.maxCount      / DSH_TUI_RETENTION_MAX_COUNT
  *     session cap; must be an integer; <= 0 DISABLES retention
  *   dsh-tui.retention.maxAgeDays    / DSH_TUI_RETENTION_MAX_AGE_DAYS
@@ -191,9 +222,16 @@ function explicitSetting(
  * a fractional cap like 100.5 is finite and non-positive-checkable, but
  * `ranked[100.5]` is undefined forever, so the count rule would die
  * silently — non-integer env counts are invalid env and fall to the
- * default. Only `maxCount <= 0` disables; that combination is deliberate
- * so a single knob is the one documented off switch. Pure; `process.env`
- * and the settings section are passed explicitly so tests can pin them.
+ * default.
+ *
+ * Enablement: OFF by default. `enabled: true` turns the pass on (knobs
+ * take their defaults unless overridden); `enabled: false` turns it off
+ * and beats every numeric knob; an absent `enabled` turns it on only when
+ * at least one numeric knob is explicitly configured with a valid value
+ * (settings or env) — the compatibility path for existing tuned configs.
+ * An invalid `enabled` emits one notice and counts as OFF. `maxCount <= 0`
+ * at the winning layer still forces the pass off. Pure; `process.env` and
+ * the settings section are passed explicitly so tests can pin them.
  */
 export function resolveRetentionConfig(
   env: Record<string, string | undefined> = process.env,
@@ -204,14 +242,25 @@ export function resolveRetentionConfig(
   const sMaxCount = explicitSetting(settings, 'maxCount', value => Number.isInteger(value))
   const sMaxAgeDays = explicitSetting(settings, 'maxAgeDays', value => value > 0)
   const sMinIdleHours = explicitSetting(settings, 'minIdleHours', value => value >= 0)
-  const maxCount = sMaxCount ?? finiteEnv(env.DSH_TUI_RETENTION_MAX_COUNT, Number.isInteger)
-  const maxAgeDays = sMaxAgeDays ?? finiteEnv(env.DSH_TUI_RETENTION_MAX_AGE_DAYS)
-  const minIdleHours = sMinIdleHours ?? finiteEnv(env.DSH_TUI_RETENTION_MIN_IDLE_HOURS)
+  const eMaxCount = finiteEnv(env.DSH_TUI_RETENTION_MAX_COUNT, Number.isInteger)
+  const eMaxAgeDays = finiteEnv(env.DSH_TUI_RETENTION_MAX_AGE_DAYS, value => value > 0)
+  const eMinIdleHours = finiteEnv(env.DSH_TUI_RETENTION_MIN_IDLE_HOURS, value => value >= 0)
+  const maxCount = sMaxCount ?? eMaxCount
+  const maxAgeDays = sMaxAgeDays ?? eMaxAgeDays
+  const minIdleHours = sMinIdleHours ?? eMinIdleHours
+  const anyExplicitKnob = sMaxCount !== undefined || sMaxAgeDays !== undefined || sMinIdleHours !== undefined
+    || eMaxCount !== undefined || eMaxAgeDays !== undefined || eMinIdleHours !== undefined
+  const enabledSetting = explicitEnabledSetting(settings)
+  let enabled: boolean
+  if (enabledSetting === 'invalid') enabled = false
+  else if (typeof enabledSetting === 'boolean') enabled = enabledSetting
+  else enabled = anyExplicitKnob
+  if (maxCount !== undefined && maxCount <= 0) enabled = false
   return {
     maxCount: maxCount ?? RETENTION_MAX_COUNT,
-    maxAgeDays: maxAgeDays !== undefined && maxAgeDays > 0 ? maxAgeDays : RETENTION_MAX_AGE_DAYS,
-    minIdleMs: minIdleHours !== undefined && minIdleHours >= 0 ? minIdleHours * HOUR_MS : RETENTION_MIN_IDLE_MS,
-    enabled: !(maxCount !== undefined && maxCount <= 0),
+    maxAgeDays: maxAgeDays ?? RETENTION_MAX_AGE_DAYS,
+    minIdleMs: minIdleHours !== undefined ? minIdleHours * HOUR_MS : RETENTION_MIN_IDLE_MS,
+    enabled,
   }
 }
 
@@ -378,7 +427,7 @@ interface SweepProjectionCacheDeps {
  * (an unreadable root means empty liveness evidence — one more readdir
  * up front prevents a whole-store blind wipe), and the union live set
  * must be non-empty (zero evidence ⇒ refuse to sweep). A
- * record younger than `RETENTION_MIN_IDLE_MS` (24h) is always spared: it
+ * record younger than `RETENTION_MIN_IDLE_MS` (72h) is always spared: it
  * may belong to a session created or being written right now. Deletion is
  * paced (≤50 unlinks per batch, 200 ms yield between batches), each unlink
  * is fault-isolated (ENOENT is success — someone got there first), only
@@ -415,7 +464,7 @@ async function sweepProjectionCache(deps: SweepProjectionCacheDeps = {}): Promis
     // Conservative by construction — the caller's candidate list can only
     // lag a hypothetical fresh walk (a session created since is simply not
     // in the projcache as a dead record yet, and its record, if any, is
-    // fresh < 24h), so the sweep can only KEEP MORE, never mis-delete.
+    // fresh < 72h), so the sweep can only KEEP MORE, never mis-delete.
     const live = new Set([...(deps.extraLiveIds ?? [])])
     for (const id of deps.liveCandidateIds ?? []) live.add(id)
     // Guard ②: no liveness evidence at all (no session logs found by the
@@ -521,8 +570,8 @@ export interface SessionRetentionDeps {
  * the protected set — current session ∪ in-flight resume target — is
  * re-polled right before each removal so a session created or resumed
  * while the walk was running is never collected. The pass is a no-op when
- * retention is disabled via env, silent and non-fatal otherwise — it must
- * never block or crash startup. When it deleted anything, the result
+ * retention is disabled (the default), silent and non-fatal otherwise — it
+ * must never block or crash startup. When it deleted anything, the result
  * surfaces exactly once through the shared notice bridge
  * (`emitNotice`, src/notice-bridge.ts): delivered immediately if a TUI
  * has registered its sink, held pending until one does, silently dropped

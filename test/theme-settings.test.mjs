@@ -49,6 +49,7 @@ import {
   writeThemePreference,
 } from '../lib/theme-settings.js'
 import { DEFAULT_FOOTER_HINTS } from '../lib/footer.js'
+import { nodeAtPath, rehydrateSchema } from '../lib/schema-model.js'
 import { RETENTION_MAX_AGE_DAYS, RETENTION_MAX_COUNT, resolveRetentionConfig } from '../lib/retention.js'
 import { installStderrQuiet, resetStderrQuiet } from '../lib/stderr-quiet.js'
 import { resetNoticeBridge, setNoticeSink } from '../lib/notice-bridge.js'
@@ -159,7 +160,12 @@ test('Config resolves the documented defaults as volatile references', () => {
   assert.equal(config.rememberPreset.get(), true)
   assert.deepEqual(config.favoriteModels.get(), [])
   assert.deepEqual(config.hiddenModels.get(), [])
+  assert.equal(config.retention.get().enabled, false)
   assert.equal(config.retention.get().maxCount, RETENTION_MAX_COUNT)
+  assert.equal(config.retention.get().maxCount, 300)
+  assert.equal(config.retention.get().maxAgeDays, RETENTION_MAX_AGE_DAYS)
+  assert.equal(config.retention.get().maxAgeDays, 90)
+  assert.equal(config.retention.get().minIdleHours, 72)
   assert.equal(config.resume.get().minBytes, 1024)
   assert.equal(config.askUser.get().idleMinutes, 5)
 
@@ -170,6 +176,11 @@ test('Config resolves the documented defaults as volatile references', () => {
   for (const [key, node] of Object.entries(meta.dict ?? {})) {
     assert.equal(node.meta?.volatile, true, `Config.${key} must be volatile`)
   }
+  // The retention master switch is a schema boolean defaulting to false.
+  const retentionSchema = rehydrateSchema(Config.toJSON())
+  const enabledNode = nodeAtPath(retentionSchema, ['retention', 'enabled'])
+  assert.equal(enabledNode?.type, 'boolean')
+  assert.equal(enabledNode?.meta?.default, false)
 })
 
 test('Config accepts and resolves explicit overrides through the schema', () => {
@@ -725,7 +736,7 @@ test('a garbage user layer never reaches the retention knobs — env wins alone'
       {
         maxCount: 7,
         maxAgeDays: RETENTION_MAX_AGE_DAYS,
-        minIdleMs: 24 * 60 * 60 * 1000,
+        minIdleMs: 72 * 60 * 60 * 1000,
         enabled: true,
       },
       'retention knobs come from env when nothing explicit survives',

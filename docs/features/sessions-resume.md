@@ -1,6 +1,19 @@
 # Sessions and resume
 
-`/resume` restores any recent session in a few keystrokes (ordered by last update), `/new` starts fresh, `/export` writes the session log as JSONL (`~/Downloads/dsh-session-<id>.jsonl`). A startup janitor (`dsh-tui.retention.*`) prunes old session logs so the store never grows without bound; the resume picker shows only the working set (`dsh-tui.resume.*`). Both are configurable in the plugin's entry config (the `dsh-tui` entry of your profile patch) with env overrides.
+`/resume` restores any recent session in a few keystrokes (ordered by last update), `/new` starts fresh, `/export` writes the session log as JSONL (`~/Downloads/dsh-session-<id>.jsonl`). The resume picker shows only the working set (`dsh-tui.resume.*`, defaults 90 days / 1 KB) — this only hides rows, it never deletes anything.
+
+A startup clean-up (`dsh-tui.retention.*`) can prune old session logs so the store never grows without bound. **Since 3.5.0 it is OFF by default**: nothing is deleted until you opt in. When enabled it removes whole session directories under `~/.dsh/sessions` (all profiles, not just the one you launched) that are older than `maxAgeDays` (default 90) or beyond the `maxCount` (default 300) newest sessions — deletion is physical and irreversible.
+
+Enable it in the `dsh-tui` entry of your profile's `cordis.patch.yml`:
+
+```yaml
+- id: dsh-tui
+  config:
+    retention:
+      enabled: true
+```
+
+Add `maxCount`, `maxAgeDays` or `minIdleHours` (default 300 / 90 / 72) to tune it; setting any of them explicitly also turns the clean-up on when `enabled` is omitted. `enabled: false` (or `maxCount: 0`) turns it off. The same numeric keys can be set through `DSH_TUI_RETENTION_MAX_COUNT` / `_MAX_AGE_DAYS` / `_MIN_IDLE_HOURS`; there is no environment variable for `enabled`.
 
 ## Session stats: speed and models used
 

@@ -1,5 +1,50 @@
 # Changelog
 
+## 3.5.0 (2026-12-23)
+
+### Changed
+- **Session retention is now OFF by default** (#33). Since it shipped, the
+  startup janitor ran with no configuration at all and physically removed
+  session directories with `fs.rm(recursive, force)`; the sweep scope is the
+  entire `~/.dsh/sessions` tree, not just the active profile's sessions, and
+  deletion is irreversible. 2.30.0's changelog announced 300 kept / 90 days /
+  72h idle, but only `RETENTION_MAX_COUNT` was actually changed — the age
+  and idle constants stayed at 30 days / 24h, so default-config users could
+  lose sessions a month old (reported in #33). The janitor now only runs
+  when explicitly enabled: nothing is deleted and no projection-cache records
+  are swept by default.
+
+### Fixed
+- **Shipped retention defaults now match the documented policy**: 300 kept,
+  90 days, 72h idle guard (`RETENTION_MAX_AGE_DAYS` 30→90,
+  `RETENTION_MIN_IDLE_HOURS` 24→72; `RETENTION_MAX_COUNT` was already 300).
+  Tests now pin all three numbers directly instead of interpolating the
+  constants, and `resolveRetentionConfig({})` asserts the concrete
+  300 / 90 / 72 values with `enabled: false`.
+
+### Added
+- **`retention.enabled` boolean setting** (schema default `false`, set in
+  the `dsh-tui` entry of the profile's `cordis.patch.yml`). `true` enables the clean-up; `false` disables it and wins
+  over every numeric knob. When omitted, the clean-up turns on only if at
+  least one numeric key is explicitly configured with a valid value
+  (settings or `DSH_TUI_RETENTION_*` env); invalid values retry the existing
+  notice-and-fallback path and an invalid `enabled` counts as off.
+  `maxCount <= 0` still forces the whole pass off. No new environment
+  variable was added.
+
+### Migration
+- Users who already configured `retention.maxCount`, `retention.maxAgeDays`
+  or `retention.minIdleHours` (or the matching `DSH_TUI_RETENTION_*` env
+  vars) are unaffected: an explicit valid numeric key still enables the
+  clean-up, so existing configs keep cleaning with their configured values.
+- Users who relied on the old default-on behavior with no `retention.*`
+  configuration must add `retention.enabled: true` to the `dsh-tui` entry
+  of their profile's `cordis.patch.yml` to keep automatic clean-up.
+- To turn clean-up off, set `retention.enabled: false` or `maxCount: 0`.
+  Docs updated in `README.md`, `README.zh-CN.md`,
+  `docs/features/sessions-resume.md`, `skills/dsh-tui-pi-config/SKILL.md`
+  and all four locale files.
+
 ## 3.4.1 (2026-12-21)
 
 ### Changed

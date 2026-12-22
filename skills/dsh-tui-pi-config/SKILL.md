@@ -34,8 +34,9 @@ dsh 0.1.5 的 `~/.dsh/settings.yaml` 已移除：其顶层 `dsh-tui:` 段会在�
 | `rememberPreset` | 布尔 | `true` | 记住每个工作区（目录）最后一次 `/preset` 的选择，下次在同目录启动直接用它（替代服务端默认）；`false` 恢复始终用服务端默认。记忆存 `$DSH_HOME/workspace-presets.json` |
 | `favoriteModels` | string[] | `[]` | 收藏模型（`provider/id` 键），钉在 `/model` 选择器顶部 |
 | `hiddenModels` | string[] | `[]` | 隐藏模型（`provider/id` 键），移入 `/model` 的 Hidden 区 |
-| `retention.maxCount` | 数字 | `300` | 启动清理器：最多保留这么多会话日志，`<= 0` 关闭清理器；下次启动生效 |
-| `retention.maxAgeDays` | 数字 | `90` | 清理超过这么久未活动的日志（真删除）；下次启动生效 |
+| `retention.enabled` | 布尔 | `false` | 启动清理器总开关：**默认关闭**；`true` 开启（其余键用默认或显式值），`false` 关闭且优先于数值键；未写时，只要显式配置了任一合法数值键（`config:` 或 env）即视为开启；非法值按关闭处理；下次启动生效 |
+| `retention.maxCount` | 数字 | `300` | 启动清理器：最多保留这么多会话日志，`<= 0` 强制关闭清理器；下次启动生效 |
+| `retention.maxAgeDays` | 数字 | `90` | 清理超过这么久未活动的日志（真删除整个会话目录，不可恢复，范围是整个 `~/.dsh/sessions`）；下次启动生效 |
 | `retention.minIdleHours` | 数字 | `72` | 按条数规则清理时的空闲保护小时数；下次启动生效 |
 | `resume.maxAgeDays` | 数字 | `90` | `/resume` 选择器只显示这么新内的会话（显示口径，不删数据）；每次打开选择器生效 |
 | `resume.minBytes` | 数字 | `1024` | `/resume` 选择器的最小压缩日志体积（显示口径）；每次打开选择器生效 |
@@ -48,7 +49,7 @@ dsh 0.1.5 的 `~/.dsh/settings.yaml` 已移除：其顶层 `dsh-tui:` 段会在�
 
 | 变量 | 作用 |
 |------|------|
-| `DSH_TUI_RETENTION_MAX_COUNT` / `_MAX_AGE_DAYS` / `_MIN_IDLE_HOURS` | retention 三键的 env 兜底 |
+| `DSH_TUI_RETENTION_MAX_COUNT` / `_MAX_AGE_DAYS` / `_MIN_IDLE_HOURS` | retention 三键的 env 兜底；显式设置任一合法值即开启清理器（无 `enabled` 的 env 对应项） |
 | `DSH_TUI_RESUME_MAX_AGE_DAYS` / `_MIN_BYTES` | resume 两键的 env 兜底 |
 | `DSH_TUI_ASK_USER_IDLE_MINUTES` / `_ABSOLUTE_MINUTES` | askUser 两键的 env 兜底 |
 | `DSH_TUI_IDLE_RELEASE_SEC` | idleReleaseSec 的 env 兜底 |
@@ -110,8 +111,9 @@ favoriteModels/hiddenModels、retention/resume/askUser。
 1. **图标乱码** → `iconSet: 'plain'`（或 `node scripts/install-font.mjs` 安装 Nerd Font 后用 `auto`/`nerdfont`）。
 2. **/resume 看不到老会话** → `resume.maxAgeDays`/`minBytes` 只是选择器显示口径，会话没丢；
    放宽这两个键（显式配置值或 env）即可看到。
-3. **会话目录（~/.dsh/sessions）膨胀** → retention 三键治理；注意清理器**真删除**，
-   与 resume 的"只隐藏"是两回事。
+3. **会话目录（~/.dsh/sessions）膨胀** → 清理器自 3.5.0 起默认关闭，设 `retention.enabled: true`
+   开启（或用 `retention.maxCount`/`maxAgeDays`/`minIdleHours` 调参）；注意清理器**真删除**
+   整个会话目录、不可恢复，与 resume 的"只隐藏"是两回事。
 4. **/model 选择器太长** → 把不用的挑进 `hiddenModels`；常用的钉顶 `favoriteModels`。
 5. **footer 提示太多/太少** → `footerHints` 七段各自独立开关。
 6. **双 Esc 后还在烧 token** → 双 Esc 现弹"停止一切"确认框（列明正在跑的主 turn 与子代理数），

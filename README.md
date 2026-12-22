@@ -66,6 +66,51 @@ Run `dsh-tui-pi`, then try:
 
 Keys worth knowing first: <kbd>Esc</kbd> <kbd>Esc</kbd> stops everything · <kbd>Ctrl+G</kbd> opens the subagent panel · <kbd>Ctrl+Shift+F</kbd> searches this session's transcript. Remap anything in `~/.dsh/keybindings.json` (live-applied) or interactively with `/hotkeys`.
 
+## Session clean-up
+
+Since 3.5.0 the automatic session clean-up is **off by default**. When enabled, it deletes whole session directories under `~/.dsh/sessions` that are older than `maxAgeDays` or ranked beyond the `maxCount` newest sessions. Deletion is physical and irreversible, and the scope is the entire `~/.dsh/sessions` tree — every profile's sessions, not just the one you launched.
+
+Configure the `dsh-tui` entry in your profile's `cordis.patch.yml` (`~/.dsh/profiles/<name>/cordis.patch.yml`).
+
+Enable it:
+
+```yaml
+- id: dsh-tui
+  config:
+    retention:
+      enabled: true
+```
+
+Tune it (setting any numeric key explicitly also turns clean-up on when `enabled` is omitted):
+
+```yaml
+- id: dsh-tui
+  config:
+    retention:
+      enabled: true
+      maxCount: 300
+      maxAgeDays: 90
+      minIdleHours: 72
+```
+
+Disable it (`enabled: false` wins over every other key; `maxCount: 0` also forces it off):
+
+```yaml
+- id: dsh-tui
+  config:
+    retention:
+      enabled: false
+```
+
+| Key | Default | What it does |
+|---|---|---|
+| `retention.enabled` | `false` | Master switch; `true` turns the clean-up on, `false` turns it off |
+| `retention.maxCount` | `300` | Keep at most this many sessions (`<= 0` disables the clean-up) |
+| `retention.maxAgeDays` | `90` | Delete sessions untouched for more than this many days |
+| `retention.minIdleHours` | `72` | Only apply the count rule to sessions idle at least this many hours |
+
+The three numeric keys have environment-variable twins: `DSH_TUI_RETENTION_MAX_COUNT`, `DSH_TUI_RETENTION_MAX_AGE_DAYS` and `DSH_TUI_RETENTION_MIN_IDLE_HOURS` (explicit settings win over env). Setting any valid one also turns the clean-up on; there is no environment variable for `enabled`.
+
 ## Companion plugins
 
 <details>

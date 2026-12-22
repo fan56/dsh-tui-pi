@@ -1,6 +1,7 @@
 /**
  * Session retention lock — the startup janitor that prunes jsonl session
- * directories outside "300 kept / 90 days / 72h idle" (src/retention.ts). Pure
+ * directories outside "300 kept / 90 days / 72h idle" when explicitly enabled
+ * (src/retention.ts; OFF by default since 3.5.0). Pure
  * selector coverage (age/count boundaries, idle guard, the protected set
  * = current session ∪ pending /resume target), knob resolution through
  * the precedence chain (settings.yaml explicit > env > default, invalid
@@ -14,7 +15,7 @@
  * Also the projection-cache sweep that rides the same pass (src/retention.ts
  * `sweepProjectionCache`): stale `session_projcache/<id>.json` records die
  * only past both C1 guards (readable store root + non-empty live set) and
- * the 24h freshness guard, batched 50 at a time with 200ms yields; live,
+ * the 72h freshness guard, batched 50 at a time with 200ms yields; live,
  * fresh, `.bak` and directory entries survive; failures are swallowed.
  * Runs against the built lib/ (pretest).
  */
@@ -27,6 +28,7 @@ import { join } from 'node:path'
 import {
   RETENTION_MAX_AGE_DAYS,
   RETENTION_MAX_COUNT,
+  RETENTION_MIN_IDLE_HOURS,
   RETENTION_MIN_IDLE_MS,
   collectRetentionCandidates,
   resolveRetentionConfig,
@@ -44,6 +46,9 @@ import {
 const DAY = 24 * 60 * 60 * 1000
 const NOW = 1_800_000_000_000
 const policy = (over = {}) => ({ maxCount: 3, maxAgeDays: 7, minIdleMs: RETENTION_MIN_IDLE_MS, now: NOW, ...over })
+// Since 3.5.0 the janitor is off by default; passes that must actually run
+// opt in explicitly through the settings seam.
+const ENABLED = { readSettings: async () => ({ enabled: true }) }
 
 const cand = (id, mtimeMs, dir = `/store/p/${id}`) => ({ id, dir, mtimeMs })
 
@@ -117,7 +122,7 @@ test('count rule deletes beyond the cap only after the idle guard', () => {
 })
 
 test('count rule: the cap boundary is exact — rank maxCount survives, maxCount+1 dies', () => {
-  // Cap 3 with sessions ranked 1..5, all idle beyond 24h but inside 7
+  // Cap 3 with sessions ranked 1..5, all idle beyond 72h but inside 7
   // days: only the two OLDEST (rank 4 and 5) are beyond the cap.
   const ranked = [1, 2, 3, 4, 5].map(i => cand(`s${i}`, NOW - i * DAY))
   assert.deepEqual(selectRetentionDeletions(ranked, policy()).map(c => c.id), ['s4', 's5'])
@@ -134,23 +139,23 @@ test('both rules union: an old session inside the cap still dies via the age rul
   assert.deepEqual(doomed.map(c => c.id), ['day8', 'day9']) // pool order
 })
 
-test('count-rule idle boundary is exact: idle == 24h survives, idle > 24h dies', () => {
+test('count-rule idle boundary is exact: idle == 72h survives, idle > 72h dies', () => {
   const idleCutoff = NOW - RETENTION_MIN_IDLE_MS
   const doomed = selectRetentionDeletions(
-    [cand('keep', NOW), cand('keep2', NOW - 1), cand('keep3', NOW - 2), cand('at-24h-exactly', idleCutoff), cand('just-past-24h', idleCutoff - 1)],
+    [cand('keep', NOW), cand('keep2', NOW - 1), cand('keep3', NOW - 2), cand('at-72h-exactly', idleCutoff), cand('just-past-72h', idleCutoff - 1)],
     policy(),
   )
-  // 'at-24h-exactly' is rank 4 (beyond cap 3) but idle EXACTLY the guard
+  // 'at-72h-exactly' is rank 4 (beyond cap 3) but idle EXACTLY the guard
   // — the strict `<` keeps it (same boundary semantics as the age rule).
-  // 'just-past-24h' is rank 5 and strictly older than the guard — dies.
-  assert.deepEqual(doomed.map(c => c.id), ['just-past-24h'])
+  // 'just-past-72h' is rank 5 and strictly older than the guard — dies.
+  assert.deepEqual(doomed.map(c => c.id), ['just-past-72h'])
 })
 
 test('ranking is by mtime, not input order; ties break by id deterministically', () => {
   const shuffled = [cand('z-newest', NOW - 1 * DAY), cand('m-old', NOW - 5 * DAY), cand('a-oldest', NOW - 6 * DAY), cand('b-tied', NOW - 5 * DAY), cand('y-fresh', NOW - 1000)]
   // Ranked newest→oldest: y-fresh, z-newest, then the NOW-5d tie broken
   // by id (b-tied rank 3, m-old rank 4), a-oldest rank 5. Beyond cap 3:
-  // m-old and a-oldest — both idle > 24h and inside 7 days (count rule,
+  // m-old and a-oldest — both idle > 72h and inside 7 days (count rule,
   // not age). Output preserves input (pool) order.
   assert.deepEqual(selectRetentionDeletions(shuffled, policy()).map(c => c.id), ['m-old', 'a-oldest'])
 })
@@ -193,6 +198,13 @@ test('an empty store selects nothing', () => {
 
 // ------------------------------------------------------------ pure: defaults --
 
+test('shipped default constants are pinned numerically: 300 kept, 90 days, 72h idle guard', () => {
+  assert.equal(RETENTION_MAX_COUNT, 300)
+  assert.equal(RETENTION_MAX_AGE_DAYS, 90)
+  assert.equal(RETENTION_MIN_IDLE_HOURS, 72)
+  assert.equal(RETENTION_MIN_IDLE_MS, 72 * 60 * 60 * 1000)
+})
+
 test('defaults match the shipped policy: 300 kept, 90 days, 72h idle guard', () => {
   // RETENTION_MAX_COUNT + 5 hourly-staggered sessions (all idle-protected):
   // only the 5 ranked beyond the cap are collected. Verifies
@@ -210,13 +222,58 @@ test('defaults match the shipped policy: 300 kept, 90 days, 72h idle guard', () 
 
 // ------------------------------------------------------------ env knobs --
 
-test('resolveRetentionConfig: defaults when the environment is silent', () => {
+test('resolveRetentionConfig: defaults when the environment and settings are silent — OFF by default', () => {
   assert.deepEqual(resolveRetentionConfig({}), {
-    maxCount: RETENTION_MAX_COUNT,
-    maxAgeDays: RETENTION_MAX_AGE_DAYS,
-    minIdleMs: RETENTION_MIN_IDLE_MS,
+    maxCount: 300,
+    maxAgeDays: 90,
+    minIdleMs: 72 * 60 * 60 * 1000,
+    enabled: false,
+  })
+  assert.deepEqual(resolveRetentionConfig({}, {}), {
+    maxCount: 300,
+    maxAgeDays: 90,
+    minIdleMs: 72 * 60 * 60 * 1000,
+    enabled: false,
+  })
+})
+
+test('resolveRetentionConfig: enabled contract (explicit true/false, inference, invalid, maxCount<=0)', () => {
+  // enabled: true with no other knobs uses the shipped 300/90/72 defaults.
+  assert.deepEqual(resolveRetentionConfig({}, { enabled: true }), {
+    maxCount: 300,
+    maxAgeDays: 90,
+    minIdleMs: 72 * 60 * 60 * 1000,
     enabled: true,
   })
+  // enabled: false wins over every numeric knob (settings or env).
+  assert.equal(
+    resolveRetentionConfig({ DSH_TUI_RETENTION_MAX_COUNT: '5' }, { enabled: false, maxCount: 5, maxAgeDays: 10 }).enabled,
+    false,
+  )
+  // enabled absent: any valid explicit numeric knob turns the pass on.
+  assert.equal(resolveRetentionConfig({}, { maxAgeDays: 10 }).enabled, true)
+  assert.equal(resolveRetentionConfig({ DSH_TUI_RETENTION_MIN_IDLE_HOURS: '12' }).enabled, true)
+  // Migration promise: all three numeric keys configured with enabled omitted stays ON.
+  assert.equal(resolveRetentionConfig({}, { maxCount: 300, maxAgeDays: 90, minIdleHours: 72 }).enabled, true)
+  // enabled absent and no valid explicit numeric knob (empty or invalid): off.
+  assert.equal(resolveRetentionConfig({ DSH_TUI_RETENTION_MAX_AGE_DAYS: 'abc' }, { maxCount: 1.5 }).enabled, false)
+  // maxCount <= 0 forces off even with enabled: true.
+  assert.equal(resolveRetentionConfig({}, { enabled: true, maxCount: 0 }).enabled, false)
+  assert.equal(resolveRetentionConfig({ DSH_TUI_RETENTION_MAX_COUNT: '0' }, { enabled: true }).enabled, false)
+})
+
+test('resolveRetentionConfig: a non-boolean enabled emits one notice and counts as OFF', () => {
+  resetNoticeBridge()
+  const notices = []
+  setNoticeSink(message => { notices.push(message) })
+  try {
+    const config = resolveRetentionConfig({ DSH_TUI_RETENTION_MAX_COUNT: '5' }, { enabled: 'yes' })
+    assert.equal(config.enabled, false, 'invalid enabled is off even with explicit numeric knobs')
+    assert.equal(notices.length, 1)
+    assert.match(notices[0], /^settings dsh-tui\.retention\.enabled: invalid value "yes" — treating retention as disabled$/)
+  } finally {
+    resetNoticeBridge()
+  }
 })
 
 test('resolveRetentionConfig: valid overrides apply; hours convert to ms', () => {
@@ -263,9 +320,10 @@ test('resolveRetentionConfig: invalid values fall back to the defaults', () => {
   ]
   for (const env of bad) {
     const config = resolveRetentionConfig(env)
+    // Invalid env is not an explicit knob, so the default-off policy stays off.
     assert.deepEqual(
       [config.maxCount, config.maxAgeDays, config.minIdleMs, config.enabled],
-      [RETENTION_MAX_COUNT, RETENTION_MAX_AGE_DAYS, RETENTION_MIN_IDLE_MS, true],
+      [RETENTION_MAX_COUNT, RETENTION_MAX_AGE_DAYS, RETENTION_MIN_IDLE_MS, false],
       JSON.stringify(env),
     )
   }
@@ -284,7 +342,7 @@ test('resolveRetentionConfig: a fractional env MAX_COUNT is invalid env — the 
   })
   try {
     assert.equal(config.maxCount, RETENTION_MAX_COUNT, 'fractional count falls to the shipped default')
-    assert.equal(config.enabled, true)
+    assert.equal(config.enabled, false, 'invalid env neither enables nor overrides the default-off policy')
     assert.deepEqual(chunks, [], 'env-level fallbacks are silent on every channel')
     assert.deepEqual(takePendingNotices(), [], 'and they emit no notice either')
     // And the count rule genuinely fires at the resolved cap: 5 idle
@@ -334,12 +392,12 @@ test('resolveRetentionConfig: explicit settings outrank env; env outranks defaul
     [partial.maxCount, partial.maxAgeDays, partial.minIdleMs],
     [5, 30, 2 * 60 * 60 * 1000],
   )
-  // Everything silent: the defaults.
+  // Everything silent: the defaults (off by default).
   assert.deepEqual(resolveRetentionConfig({}, {}), {
     maxCount: RETENTION_MAX_COUNT,
     maxAgeDays: RETENTION_MAX_AGE_DAYS,
     minIdleMs: RETENTION_MIN_IDLE_MS,
-    enabled: true,
+    enabled: false,
   })
 })
 
@@ -390,7 +448,7 @@ test('resolveRetentionConfig: invalid settings values emit one notice each and f
     notices.length = 0
     assert.deepEqual(
       resolveRetentionConfig({}, { maxCount: 42.5, maxAgeDays: Number.NaN, minIdleHours: 'later' }),
-      { maxCount: RETENTION_MAX_COUNT, maxAgeDays: RETENTION_MAX_AGE_DAYS, minIdleMs: RETENTION_MIN_IDLE_MS, enabled: true },
+      { maxCount: RETENTION_MAX_COUNT, maxAgeDays: RETENTION_MAX_AGE_DAYS, minIdleMs: RETENTION_MIN_IDLE_MS, enabled: false },
     )
     assert.equal(notices.length, 3)
 
@@ -435,7 +493,7 @@ test('runSessionRetention: settings maxCount 0 disables the pass even with env s
   process.env.DSH_TUI_RETENTION_MAX_COUNT = '500'
   try {
     const now = Date.now()
-    const ancient = await makeSession(dir, 'proj', 'ancient', now - 31 * DAY)
+    const ancient = await makeSession(dir, 'proj', 'ancient', now - 100 * DAY)
     const disabled = await runSessionRetention({
       root: dir,
       projcacheDir: join(dir, 'projcache'),
@@ -473,7 +531,7 @@ test('runSessionRetention honors DSH_TUI_RETENTION_MAX_AGE_DAYS (loosened window
   try {
     const now = Date.now()
     const ancient = await makeSession(dir, 'proj', 'nine-days', now - 9 * DAY)
-    const result = await runSessionRetention({ root: dir, projcacheDir: join(dir, 'projcache'), maxCount: 3, getSessionId: () => undefined, now })
+    const result = await runSessionRetention({ ...ENABLED, root: dir, projcacheDir: join(dir, 'projcache'), maxCount: 3, getSessionId: () => undefined, now })
     assert.deepEqual(result, { removed: 0, failed: 0 })
     assert.equal(await stat(ancient).then(() => true, () => false), true)
   } finally {
@@ -491,13 +549,47 @@ test('DSH_TUI_RETENTION_MAX_COUNT=0 disables the whole pass — and a dep overri
   process.env.DSH_TUI_RETENTION_MAX_COUNT = '0'
   try {
     const now = Date.now()
-    const ancient = await makeSession(dir, 'proj', 'ancient', now - 30 * DAY)
-    const result = await runSessionRetention({ root: dir, projcacheDir: join(dir, 'projcache'), maxCount: 3, getSessionId: () => undefined, now })
+    const ancient = await makeSession(dir, 'proj', 'ancient', now - 100 * DAY)
+    const result = await runSessionRetention({ ...ENABLED, root: dir, projcacheDir: join(dir, 'projcache'), maxCount: 3, getSessionId: () => undefined, now })
     assert.deepEqual(result, { removed: 0, failed: 0 })
     assert.equal(await stat(ancient).then(() => true, () => false), true)
   } finally {
     if (prev === undefined) delete process.env.DSH_TUI_RETENTION_MAX_COUNT
     else process.env.DSH_TUI_RETENTION_MAX_COUNT = prev
+    await rm(dir, { recursive: true, force: true })
+  }
+})
+
+test('default config disables the whole pass: no session deletion and no projcache sweep', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'dsh-tui-default-off-'))
+  const saved = {}
+  for (const key of ['DSH_TUI_RETENTION_MAX_COUNT', 'DSH_TUI_RETENTION_MAX_AGE_DAYS', 'DSH_TUI_RETENTION_MIN_IDLE_HOURS']) {
+    saved[key] = process.env[key]
+    delete process.env[key]
+  }
+  try {
+    const now = Date.now()
+    const ancient = await makeSession(dir, 'proj', 'ancient', now - 100 * DAY)
+    const projcacheDir = join(dir, 'projcache')
+    await mkdir(projcacheDir)
+    const record = join(projcacheDir, 'dead-0000-4000-8000-000000000001.json')
+    await writeFile(record, '{}')
+    await utimes(record, new Date(now - 100 * 60 * 60 * 1000), new Date(now - 100 * 60 * 60 * 1000))
+    const result = await runSessionRetention({
+      root: dir,
+      projcacheDir,
+      readSettings: async () => ({}),
+      getSessionId: () => undefined,
+      now,
+    })
+    assert.deepEqual(result, { removed: 0, failed: 0 })
+    assert.equal(await stat(ancient).then(() => true, () => false), true)
+    assert.equal(await stat(record).then(() => true, () => false), true, 'projcache sweep stays off too')
+  } finally {
+    for (const [key, value] of Object.entries(saved)) {
+      if (value === undefined) delete process.env[key]
+      else process.env[key] = value
+    }
     await rm(dir, { recursive: true, force: true })
   }
 })
@@ -539,6 +631,7 @@ test('runSessionRetention protects a pending resume target that lands after the 
     // save it even though selection already doomed it.
     let polled = 0
     const result = await runSessionRetention({
+      ...ENABLED,
       root: dir,
       projcacheDir: join(dir, 'projcache'),
       maxCount: 3,
@@ -564,6 +657,7 @@ test('runSessionRetention deletes nothing while a resume target is protected fro
     const now = Date.now()
     const target = await makeSession(dir, 'proj', 'resume-target', now - 10 * DAY)
     const result = await runSessionRetention({
+      ...ENABLED,
       root: dir,
       projcacheDir: join(dir, 'projcache'),
       maxCount: 3,
@@ -682,6 +776,7 @@ test('runSessionRetention deletes the right directories and keeps buckets + stra
     await mkdir(join(dir, 'empty-bucket'), { recursive: true })
 
     const result = await runSessionRetention({
+      ...ENABLED,
       root: dir,
       projcacheDir: join(dir, 'projcache'),
       maxCount: 3,
@@ -694,7 +789,7 @@ test('runSessionRetention deletes the right directories and keeps buckets + stra
 
     const exists = async p => { try { await stat(p); return true } catch { return false } }
     assert.equal(await exists(made['d-age']), false) // age rule
-    assert.equal(await exists(made['d-idle-out']), false) // count rule: rank 4 of 5, idle > 24h
+    assert.equal(await exists(made['d-idle-out']), false) // count rule: rank 4 of 5, idle > 72h
     for (const id of ['k-fresh', 'k-recent', 'k-protected']) assert.equal(await exists(made[id]), true, id)
     // Project buckets, the empty bucket, and every stray file survive.
     assert.equal(await exists(join(dir, 'proj')), true)
@@ -718,6 +813,7 @@ test('runSessionRetention re-checks the current session before every removal', a
     let polled = 0
     const getSessionId = () => (polled++ === 0 ? undefined : 'ancient-live')
     const result = await runSessionRetention({
+      ...ENABLED,
       root: dir,
       projcacheDir: join(dir, 'projcache'),
       maxCount: 3,
@@ -738,6 +834,7 @@ test('runSessionRetention re-checks the current session before every removal', a
 
 test('runSessionRetention is silent, non-fatal and inert on a missing root', async () => {
   const result = await runSessionRetention({
+    ...ENABLED,
     root: join(tmpdir(), 'dsh-tui-missing-' + Date.now()),
     getSessionId: () => undefined,
   })
@@ -755,6 +852,7 @@ test('a failed rm counts as failed and never stops the remaining removals', asyn
     // every rm inside the bucket — a real-world EACCES failure shape.
     await chmod(join(dir, 'locked-proj'), 0o555)
     const result = await runSessionRetention({
+      ...ENABLED,
       root: dir,
       projcacheDir: join(dir, 'projcache'),
       maxCount: 3,
@@ -799,7 +897,7 @@ test('runSessionRetention holds the result as a pending notice when no sink is r
     await makeSession(dir, 'proj', 'ancient', now - 9 * DAY)
     let result
     const chunks = await captureTerminalOutput(() =>
-      runSessionRetention({ root: dir, projcacheDir: join(dir, 'projcache'), maxCount: 3, maxAgeDays: 7, getSessionId: () => undefined, now }).then(r => { result = r }))
+      runSessionRetention({ ...ENABLED, root: dir, projcacheDir: join(dir, 'projcache'), maxCount: 3, maxAgeDays: 7, getSessionId: () => undefined, now }).then(r => { result = r }))
     assert.deepEqual(result, { removed: 1, failed: 0 })
     // The old raw stderr line is gone entirely — a TUI-less run must not
     // write anything to the terminal, on EITHER channel (console.warn or
@@ -822,7 +920,7 @@ test('a sink registered before the pass receives the result directly; a later si
     await makeSession(dir, 'proj', 'ancient-b', now - 10 * DAY)
     const seen = []
     setNoticeSink(message => { seen.push(message) })
-    const result = await runSessionRetention({ root: dir, projcacheDir: join(dir, 'projcache'), maxCount: 3, maxAgeDays: 7, getSessionId: () => undefined, now })
+    const result = await runSessionRetention({ ...ENABLED, root: dir, projcacheDir: join(dir, 'projcache'), maxCount: 3, maxAgeDays: 7, getSessionId: () => undefined, now })
     assert.deepEqual(result, { removed: 2, failed: 0 })
     assert.deepEqual(seen, ['Session retention: removed 2'])
     assert.deepEqual(takePendingNotices(), [], 'nothing held pending')
@@ -845,7 +943,7 @@ test('a pass that removes nothing emits no notice (neither sink nor pending)', a
     await makeSession(dir, 'proj', 'fresh', now - 1000)
     const seen = []
     setNoticeSink(message => { seen.push(message) })
-    const result = await runSessionRetention({ root: dir, projcacheDir: join(dir, 'projcache'), maxCount: 3, getSessionId: () => undefined, now })
+    const result = await runSessionRetention({ ...ENABLED, root: dir, projcacheDir: join(dir, 'projcache'), maxCount: 3, getSessionId: () => undefined, now })
     assert.deepEqual(result, { removed: 0, failed: 0 })
     assert.deepEqual(seen, [])
     setNoticeSink(undefined)
@@ -868,7 +966,7 @@ test('the notice names failed removals alongside removed ones', async () => {
     await chmod(join(dir, 'locked-proj'), 0o555)
     let message
     setNoticeSink(m => { message = m })
-    const result = await runSessionRetention({ root: dir, projcacheDir: join(dir, 'projcache'), maxCount: 3, maxAgeDays: 7, getSessionId: () => undefined, now })
+    const result = await runSessionRetention({ ...ENABLED, root: dir, projcacheDir: join(dir, 'projcache'), maxCount: 3, maxAgeDays: 7, getSessionId: () => undefined, now })
     assert.deepEqual(result, { removed: 1, failed: 1 })
     assert.equal(message, 'Session retention: removed 1, failed 1')
   } finally {
@@ -887,14 +985,14 @@ test('runSessionRetentionOnce runs once per process across /reload-style re-invo
     // Pin an explicit 7-day window so the 9-day-old fixture is "ancient"
     // regardless of the shipped default.
     const ancient = await makeSession(dir, 'proj', 'ancient', now - 9 * DAY)
-    const first = await runSessionRetentionOnce({ root: dir, projcacheDir: join(dir, 'projcache'), maxCount: 3, maxAgeDays: 7, getSessionId: () => undefined, now })
+    const first = await runSessionRetentionOnce({ ...ENABLED, root: dir, projcacheDir: join(dir, 'projcache'), maxCount: 3, maxAgeDays: 7, getSessionId: () => undefined, now })
     assert.deepEqual(first, { removed: 1, failed: 0 })
     assert.equal(await stat(ancient).then(() => true, () => false), false)
     // The /reload re-run: a fresh module load would re-run apply(); the
     // process-global flag must make this pass a no-op even though new
     // ancient sessions appeared.
     const fresh = await makeSession(dir, 'proj', 'ancient-2', now - 9 * DAY)
-    const second = await runSessionRetentionOnce({ root: dir, projcacheDir: join(dir, 'projcache'), maxCount: 3, maxAgeDays: 7, getSessionId: () => undefined, now })
+    const second = await runSessionRetentionOnce({ ...ENABLED, root: dir, projcacheDir: join(dir, 'projcache'), maxCount: 3, maxAgeDays: 7, getSessionId: () => undefined, now })
     assert.deepEqual(second, { removed: 0, failed: 0 })
     assert.equal(await stat(fresh).then(() => true, () => false), true)
   } finally {
@@ -905,9 +1003,9 @@ test('runSessionRetentionOnce runs once per process across /reload-style re-invo
 // ------------------------------------------------- projection-cache sweep --
 
 // The sweep always clocks against real time (`deps.now` is NOT forwarded),
-// so fixture records are aged relative to the real clock: 48h is safely
-// past the 24h freshness guard, "fresh" records are never touched.
-const SWEEP_OLD = new Date(Date.now() - 48 * 60 * 60 * 1000)
+// so fixture records are aged relative to the real clock: 100h is safely
+// past the 72h freshness guard, "fresh" records are never touched.
+const SWEEP_OLD = new Date(Date.now() - 100 * 60 * 60 * 1000)
 const STALE = (path) => utimes(path, SWEEP_OLD, SWEEP_OLD)
 const exists = (path) => stat(path).then(() => true, () => false)
 
@@ -950,6 +1048,7 @@ test('the projection-cache sweep removes only stale dead records (live, fresh, .
     const seen = []
     setNoticeSink(message => { seen.push(message) })
     const result = await runSessionRetention({
+      ...ENABLED,
       root: dir,
       projcacheDir,
       getSessionId: () => CURRENT,
@@ -963,7 +1062,7 @@ test('the projection-cache sweep removes only stale dead records (live, fresh, .
     for (const id of keep) {
       assert.equal(await exists(join(projcacheDir, `${id}.json`)), true, `${id} kept`)
     }
-    assert.equal(await exists(join(projcacheDir, `${freshDead}.json`)), true, 'fresh (<24h) dead record kept')
+    assert.equal(await exists(join(projcacheDir, `${freshDead}.json`)), true, 'fresh (<72h) dead record kept')
     assert.equal(await exists(join(projcacheDir, `${bakDead}.json.bak`)), true, '.bak kept')
     assert.equal(await exists(dirEntry), true, 'directory entry kept (only files deleted)')
     assert.deepEqual(seen, ['projection cache swept: 4 removed'])
@@ -983,7 +1082,7 @@ test('sweep guards: an unreadable store root or an empty live set refuses to del
     const recordA = join(projcacheA, 'a1eadaa1-0000-4000-8000-000000000001.json')
     await writeFile(recordA, '{}')
     await STALE(recordA)
-    await runSessionRetention({ root: join(dir, 'nonexistent'), projcacheDir: projcacheA })
+    await runSessionRetention({ ...ENABLED, root: join(dir, 'nonexistent'), projcacheDir: projcacheA })
     assert.equal(await exists(recordA), true)
 
     // Guard ②: readable root, but the walk finds no logs and nothing is
@@ -995,7 +1094,7 @@ test('sweep guards: an unreadable store root or an empty live set refuses to del
     const recordB = join(projcacheB, 'a2eadaa2-0000-4000-8000-000000000002.json')
     await writeFile(recordB, '{}')
     await STALE(recordB)
-    await runSessionRetention({ root: emptyRoot, projcacheDir: projcacheB })
+    await runSessionRetention({ ...ENABLED, root: emptyRoot, projcacheDir: projcacheB })
     assert.equal(await exists(recordB), true)
   } finally {
     await rm(dir, { recursive: true, force: true })
@@ -1017,7 +1116,7 @@ test('sweep deletion is batched: 120 records in 3 batches with 200ms yields betw
       dead.push(file)
     }
     const t0 = Date.now()
-    await runSessionRetention({ root: dir, projcacheDir: batchDir, getSessionId: () => undefined })
+    await runSessionRetention({ ...ENABLED, root: dir, projcacheDir: batchDir, getSessionId: () => undefined })
     const elapsed = Date.now() - t0
     for (const file of dead) assert.equal(await exists(file), false)
     // 120 = 50 + 50 + 20: two inter-batch pauses of 200ms each (allow a
@@ -1041,11 +1140,11 @@ test('sweep failure isolation: a read-only dir counts failures and never throws;
     // 0555 makes every unlink fail (EACCES) — the sweep must swallow each
     // failure and never reject; the whole pass stays non-fatal.
     await chmod(hostileDir, 0o555)
-    await runSessionRetention({ root: dir, projcacheDir: hostileDir, getSessionId: () => undefined })
+    await runSessionRetention({ ...ENABLED, root: dir, projcacheDir: hostileDir, getSessionId: () => undefined })
     assert.equal(await exists(record), true)
     // Once writable again, the next pass removes the same record.
     await chmod(hostileDir, 0o755)
-    await runSessionRetention({ root: dir, projcacheDir: hostileDir, getSessionId: () => undefined })
+    await runSessionRetention({ ...ENABLED, root: dir, projcacheDir: hostileDir, getSessionId: () => undefined })
     assert.equal(await exists(record), false)
   } finally {
     await chmod(join(dir, 'projcache'), 0o755).catch(() => {})
@@ -1062,7 +1161,7 @@ test('sweep removes old-generation session-<id>.json records like any other dead
     const record = join(projcacheDir, 'session-o1eadaa1-0000-4000-8000-000000000001.json')
     await writeFile(record, '{}')
     await STALE(record)
-    await runSessionRetention({ root: dir, projcacheDir, getSessionId: () => undefined })
+    await runSessionRetention({ ...ENABLED, root: dir, projcacheDir, getSessionId: () => undefined })
     assert.equal(await exists(record), false)
   } finally {
     await rm(dir, { recursive: true, force: true })
