@@ -188,7 +188,7 @@ function explicitEnabledSetting(
   if (typeof raw !== 'boolean') {
     emitNotice(
       `settings dsh-tui.retention.enabled: invalid value `
-      + `${JSON.stringify(raw)} — falling back to environment/default`,
+      + `${JSON.stringify(raw)} — treating retention as disabled`,
     )
     return 'invalid'
   }

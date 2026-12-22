@@ -253,6 +253,8 @@ test('resolveRetentionConfig: enabled contract (explicit true/false, inference, 
   // enabled absent: any valid explicit numeric knob turns the pass on.
   assert.equal(resolveRetentionConfig({}, { maxAgeDays: 10 }).enabled, true)
   assert.equal(resolveRetentionConfig({ DSH_TUI_RETENTION_MIN_IDLE_HOURS: '12' }).enabled, true)
+  // Migration promise: all three numeric keys configured with enabled omitted stays ON.
+  assert.equal(resolveRetentionConfig({}, { maxCount: 300, maxAgeDays: 90, minIdleHours: 72 }).enabled, true)
   // enabled absent and no valid explicit numeric knob (empty or invalid): off.
   assert.equal(resolveRetentionConfig({ DSH_TUI_RETENTION_MAX_AGE_DAYS: 'abc' }, { maxCount: 1.5 }).enabled, false)
   // maxCount <= 0 forces off even with enabled: true.
@@ -268,7 +270,7 @@ test('resolveRetentionConfig: a non-boolean enabled emits one notice and counts 
     const config = resolveRetentionConfig({ DSH_TUI_RETENTION_MAX_COUNT: '5' }, { enabled: 'yes' })
     assert.equal(config.enabled, false, 'invalid enabled is off even with explicit numeric knobs')
     assert.equal(notices.length, 1)
-    assert.match(notices[0], /^settings dsh-tui\.retention\.enabled: invalid value "yes" — falling back to environment\/default$/)
+    assert.match(notices[0], /^settings dsh-tui\.retention\.enabled: invalid value "yes" — treating retention as disabled$/)
   } finally {
     resetNoticeBridge()
   }
@@ -547,7 +549,7 @@ test('DSH_TUI_RETENTION_MAX_COUNT=0 disables the whole pass — and a dep overri
   process.env.DSH_TUI_RETENTION_MAX_COUNT = '0'
   try {
     const now = Date.now()
-    const ancient = await makeSession(dir, 'proj', 'ancient', now - 30 * DAY)
+    const ancient = await makeSession(dir, 'proj', 'ancient', now - 100 * DAY)
     const result = await runSessionRetention({ ...ENABLED, root: dir, projcacheDir: join(dir, 'projcache'), maxCount: 3, getSessionId: () => undefined, now })
     assert.deepEqual(result, { removed: 0, failed: 0 })
     assert.equal(await stat(ancient).then(() => true, () => false), true)
@@ -572,7 +574,7 @@ test('default config disables the whole pass: no session deletion and no projcac
     await mkdir(projcacheDir)
     const record = join(projcacheDir, 'dead-0000-4000-8000-000000000001.json')
     await writeFile(record, '{}')
-    await utimes(record, new Date(now - 48 * 60 * 60 * 1000), new Date(now - 48 * 60 * 60 * 1000))
+    await utimes(record, new Date(now - 100 * 60 * 60 * 1000), new Date(now - 100 * 60 * 60 * 1000))
     const result = await runSessionRetention({
       root: dir,
       projcacheDir,
