@@ -35,6 +35,7 @@ export interface BrowseState {
 export class CwdBorderEditor extends Editor {
   private readonly sessionCwd: string
   private readonly infoColor: (str: string) => string
+  private readonly branchColor: ((str: string) => string) | undefined
   private branchProvider: () => string | undefined = () => undefined
   private permissionProvider: () => string | undefined = () => undefined
 
@@ -45,6 +46,7 @@ export class CwdBorderEditor extends Editor {
     options?: {
       paddingX?: number
       infoColor?: (str: string) => string
+      branchColor?: (str: string) => string
       onChange?: (text: string) => void
     },
   ) {
@@ -53,6 +55,7 @@ export class CwdBorderEditor extends Editor {
     // The border dashes stay border-colored, but the cwd/branch info needs a
     // readable foreground (border color is near-invisible on light themes).
     this.infoColor = options?.infoColor ?? theme.borderColor
+    this.branchColor = options?.branchColor
   }
 
   /** Live git-branch source (polled outside; the editor only reads it). */
@@ -167,8 +170,10 @@ export class CwdBorderEditor extends Editor {
   }
 
   render(width: number): string[] {
-    const lines = super.render(width)
-    if (lines.length < 2 || width < 3) return lines
+    const rawLines = super.render(width)
+    if (rawLines.length < 2 || width < 3) return [...rawLines]
+    // Copy before rewriting lines[0]: pi-tui 1.12+ may return cached arrays.
+    const lines = [...rawLines]
 
     // When scrolled, the built-in top border row is a scroll indicator
     // ("─── ↑ N more ─…"); preserve that feedback by appending ↑ N.
@@ -177,22 +182,32 @@ export class CwdBorderEditor extends Editor {
     const scrollInfo = scrollMatch === null ? '' : ` ↑ ${scrollMatch[1]}`
 
     const permission = this.permissionProvider()
-    const parts = [
+    const cwdPart =
       `📁 ${formatCwd(this.sessionCwd)}` +
-        (permission !== undefined && permission !== '' ? ` (${permission})` : ''),
-    ]
+      (permission !== undefined && permission !== '' ? ` (${permission})` : '')
     const branch = this.branchProvider()
-    if (branch !== undefined && branch !== '') parts.push(`⎇ ${branch}`)
-    const content = parts.join(' │ ') + scrollInfo
+    const branchPart = branch !== undefined && branch !== '' ? `⎇ ${branch}` : undefined
+    const plainContent = (branchPart !== undefined ? `${cwdPart} │ ${branchPart}` : cwdPart) + scrollInfo
 
     // Reserve 3 fixed columns: "─ " prefix (2) + " " suffix (1).
     const maxContent = Math.max(0, width - 3)
-    const contentText = truncateToWidth(content, maxContent, '…')
+    const contentText = truncateToWidth(plainContent, maxContent, '…')
     const fill = Math.max(0, width - 3 - visibleWidth(contentText))
+
+    // Apply subtle accent tint to the git branch segment when it fits unclipped.
+    let styledContent: string
+    if (this.branchColor !== undefined && branchPart !== undefined && contentText.includes(branchPart)) {
+      const idx = contentText.indexOf(branchPart)
+      const before = contentText.slice(0, idx)
+      const after = contentText.slice(idx + branchPart.length)
+      styledContent = this.infoColor(before) + this.branchColor(branchPart) + (after !== '' ? this.infoColor(after) : '')
+    } else {
+      styledContent = this.infoColor(contentText)
+    }
 
     lines[0] =
       this.borderColor('─ ') +
-      this.infoColor(contentText) +
+      styledContent +
       this.borderColor(' ') +
       this.borderColor('─'.repeat(fill))
     return lines

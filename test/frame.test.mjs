@@ -157,3 +157,19 @@ test('wrapFramedOverlay returns a working FramedOverlay', () => {
   wrapped.handleInput('j')
   assert.deepEqual(child.input, ['j'])
 })
+
+test('FramedOverlay caches output when width, theme, and child lines are unchanged', () => {
+  let rows = ['alpha', 'beta']
+  const frame = new FramedOverlay(theme, { invalidate() {}, render: () => rows })
+  const first = frame.render(20)
+  const second = frame.render(20)
+  assert.equal(first, second, 'identical child lines reuse cached frame array')
+
+  rows = ['alpha', 'gamma']
+  const third = frame.render(20)
+  assert.notEqual(third, first, 'changed child line invalidates cached frame')
+
+  frame.invalidate()
+  const fourth = frame.render(20)
+  assert.notEqual(fourth, third, 'invalidate clears cached frame')
+})

@@ -281,7 +281,7 @@ class PluginsPanel implements Component {
     clearTimeout(this.statusTimer)
   }
 
-  render(width: number): string[] {
+  render(width: number): readonly string[] {
     return (this.mode ?? this.table).render(width)
   }
 

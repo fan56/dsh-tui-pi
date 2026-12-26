@@ -922,7 +922,7 @@ class DecisionLayerView implements Component {
     this.panel?.invalidate()
   }
 
-  render(width: number): string[] {
+  render(width: number): readonly string[] {
     if (this.subview !== undefined) return this.subview.render(width)
     if (overlayContentBudget(undefined, this.overlayPercent) !== this.builtBudget) this.rebuildPanel()
     return this.panel?.render(width) ?? []
@@ -1463,7 +1463,7 @@ export class OrchestratorConfigView implements Component {
     this.fieldPanel?.invalidate()
   }
 
-  render(width: number): string[] {
+  render(width: number): readonly string[] {
     if (this.descriptor === undefined) {
       const fns = panelThemeFns(this.theme)
       return [

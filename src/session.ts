@@ -31,6 +31,7 @@ import { RemoteSessionTail } from './remote-tail.ts'
 import { sessionLogRoot } from './sessions.ts'
 import { estimateContentTokens, estimateTextTokens } from './tokens.ts'
 import { projectKeyFor } from './session-dir.ts'
+import { lastNonBlankLine } from './text.ts'
 
 /**
  * Register the APPEND_SYSTEM.md section on ONE agent's scoped context, so the
@@ -198,11 +199,6 @@ const CHILD_STREAM_CAP = 16_384
  */
 const LIVE_TPS_WARMUP_MS = 500
 
-/** Strip ANSI SGR escape sequences (the only escapes collected into assistant text). */
-function stripAnsi(text: string): string {
-  return text.replace(/\x1b\[[0-9;]*m/g, '')
-}
-
 /**
  * Last visible text line of an `assistant/message` event's content, or
  * undefined when it carries no text block. Defensive: reads through an
@@ -219,17 +215,7 @@ function lastTextLine(data: unknown): string | undefined {
       blockText = b.text
     }
   }
-  if (blockText === undefined) return undefined
-  // Last non-blank line of the text body, whitespace-folded so a wrapped/
-  // CRLF stream collapses onto one row.
-  const body = stripAnsi(blockText).replace(/\r\n/g, '\n').replace(/\r/g, '\n')
-  const lines = body.split('\n')
-  for (let i = lines.length - 1; i >= 0; i--) {
-    const line = lines[i].trim()
-    if (line === '') continue
-    return line.replace(/\s+/g, ' ')
-  }
-  return undefined
+  return blockText === undefined ? undefined : lastNonBlankLine(blockText)
 }
 
 /**
@@ -253,16 +239,7 @@ function bumpChildStream(buffer: string, delta: string): string {
 }
 
 /** Last visible, whitespace-folded line of a raw streaming buffer (see lastTextLine). */
-function lastBufferLine(buffer: string): string | undefined {
-  const body = stripAnsi(buffer).replace(/\r\n/g, '\n').replace(/\r/g, '\n')
-  const lines = body.split('\n')
-  for (let i = lines.length - 1; i >= 0; i--) {
-    const line = lines[i].trim()
-    if (line === '') continue
-    return line.replace(/\s+/g, ' ')
-  }
-  return undefined
-}
+const lastBufferLine = lastNonBlankLine
 
 /**
  * First-token time of an `assistant/message`'s embedded stream — the decode

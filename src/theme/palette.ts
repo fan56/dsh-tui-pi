@@ -59,18 +59,30 @@ export interface Palette {
   readonly panelBoxBorder: string
 }
 
-/** #rrggbb hex matcher — shared by blend(), hexToRgb() and hexIsLight(). */
+/** #rrggbb hex matcher — shared by parseHexRgb(), blend(), and hexIsLight(). */
 const HEX6 = /^#[0-9a-fA-F]{6}$/
+
+/** Parse a #rrggbb hex string into an RGB triple. */
+export function parseHexRgb(hex: string): Rgb {
+  if (!HEX6.test(hex)) {
+    throw new TypeError(`parseHexRgb(): expected #rrggbb hex color, got "${hex}"`)
+  }
+  return {
+    r: parseInt(hex.slice(1, 3), 16),
+    g: parseInt(hex.slice(3, 5), 16),
+    b: parseInt(hex.slice(5, 7), 16),
+  }
+}
 
 /** Alpha tint of `over` on `base`, as a solid hex approximation of an alpha blend. */
 export function blend(base: string, over: string, alpha: number): string {
   if (!HEX6.test(base) || !HEX6.test(over)) {
     throw new TypeError(`blend(): expected #rrggbb hex colors, got "${base}" and "${over}"`)
   }
-  const b = [1, 3, 5].map(i => parseInt(base.slice(i, i + 2), 16))
-  const o = [1, 3, 5].map(i => parseInt(over.slice(i, i + 2), 16))
-  const mixed = b.map((v, i) => Math.round(v * (1 - alpha) + o[i]! * alpha))
-  return `#${mixed.map(v => v.toString(16).padStart(2, '0')).join('')}`
+  const b = parseHexRgb(base)
+  const o = parseHexRgb(over)
+  const mix = (x: number, y: number) => Math.round(x * (1 - alpha) + y * alpha).toString(16).padStart(2, '0')
+  return `#${mix(b.r, o.r)}${mix(b.g, o.g)}${mix(b.b, o.b)}`
 }
 
 export const githubLight: Palette = {
@@ -238,24 +250,12 @@ export function rgbIsLight(rgb: Rgb): boolean {
   return rgbLuminance(rgb) >= 0.5
 }
 
-/** Parse a #rrggbb hex string into an RGB triple. */
-function hexToRgb(hex: string): Rgb {
-  if (!HEX6.test(hex)) {
-    throw new TypeError(`hexToRgb(): expected #rrggbb hex color, got "${hex}"`)
-  }
-  return {
-    r: parseInt(hex.slice(1, 3), 16),
-    g: parseInt(hex.slice(3, 5), 16),
-    b: parseInt(hex.slice(5, 7), 16),
-  }
-}
-
 /**
  * True when a #rrggbb hex background reads as light — used to pick dark
  * segment text on bright powerline fills (white text only on dark fills).
  */
 export function hexIsLight(hex: string): boolean {
-  return rgbIsLight(hexToRgb(hex))
+  return rgbIsLight(parseHexRgb(hex))
 }
 
 /**
@@ -263,8 +263,8 @@ export function hexIsLight(hex: string): boolean {
  * tests gate border/surface visibility (UI components target ≥3:1).
  */
 export function hexContrast(fg: string, bg: string): number {
-  const l1 = rgbLuminance(hexToRgb(fg))
-  const l2 = rgbLuminance(hexToRgb(bg))
+  const l1 = rgbLuminance(parseHexRgb(fg))
+  const l2 = rgbLuminance(parseHexRgb(bg))
   const [lighter, darker] = l1 >= l2 ? [l1, l2] : [l2, l1]
   return (lighter + 0.05) / (darker + 0.05)
 }

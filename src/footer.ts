@@ -14,7 +14,7 @@
  */
 
 import { truncateToWidth, visibleWidth, type Component } from '@earendil-works/pi-tui'
-import { t } from './i18n/index.ts'
+import { currentLocale, t } from './i18n/index.ts'
 import type { BridgeStats } from './session.ts'
 import type { CacheHitMode } from './theme-settings.ts'
 import { ansiBg, ansiFg, BOLD, POWERLINE, RESET, type TuiTheme } from './theme/index.ts'
@@ -107,23 +107,47 @@ export function buildFooterHint(shown: FooterHints): string {
 export class FooterHint implements Component {
   private readonly getTheme: () => TuiTheme
   private readonly getHints: () => FooterHints
+  private cachedWidth = -1
+  private cachedTheme: TuiTheme | undefined
+  private cachedHint: string | undefined
+  private cachedLines: readonly string[] | undefined
 
   constructor(getTheme: () => TuiTheme, getHints: () => FooterHints) {
     this.getTheme = getTheme
     this.getHints = getHints
   }
 
-  invalidate(): void { /* stateless between renders - both sources are live getters */ }
+  invalidate(): void {
+    this.cachedLines = undefined
+  }
 
-  render(width: number): string[] {
+  render(width: number): readonly string[] {
     const hint = buildFooterHint(this.getHints())
-    if (hint === '') return []
-    // paddingX 1 on each side, matching the powerline segments' leading space.
-    const inner = Math.max(1, width - 2)
-    const clipped = clipToWidth(hint, inner)
-    const styled = ansiFg(this.getTheme().palette.fgSubtle) + clipped + RESET
-    const pad = ' '.repeat(Math.max(0, width - visibleWidth(clipped) - 2))
-    return [` ${styled}${pad} `]
+    const theme = this.getTheme()
+    if (
+      this.cachedLines !== undefined &&
+      this.cachedWidth === width &&
+      this.cachedTheme === theme &&
+      this.cachedHint === hint
+    ) {
+      return this.cachedLines
+    }
+    let lines: readonly string[]
+    if (hint === '') {
+      lines = []
+    } else {
+      // paddingX 1 on each side, matching the powerline segments' leading space.
+      const inner = Math.max(1, width - 2)
+      const clipped = clipToWidth(hint, inner)
+      const styled = ansiFg(theme.palette.fgSubtle) + clipped + RESET
+      const pad = ' '.repeat(Math.max(0, width - visibleWidth(clipped) - 2))
+      lines = [` ${styled}${pad} `]
+    }
+    this.cachedWidth = width
+    this.cachedTheme = theme
+    this.cachedHint = hint
+    this.cachedLines = lines
+    return lines
   }
 }
 
@@ -209,19 +233,56 @@ function contextBg(percent: number): string {
 export class PowerlineFooter implements Component {
   private readonly source: FooterDataSource
   private readonly getTheme: () => TuiTheme
+  private cachedWidth = -1
+  private cachedTheme: TuiTheme | undefined
+  private cachedKey = ''
+  private cachedLines: readonly string[] | undefined
 
   constructor(source: FooterDataSource, getTheme: () => TuiTheme) {
     this.source = source
     this.getTheme = getTheme
   }
 
-  invalidate(): void { /* stateless between renders - the theme comes via getTheme */ }
+  invalidate(): void {
+    this.cachedLines = undefined
+  }
 
-  render(width: number): string[] {
+  render(width: number): readonly string[] {
+    const theme = this.getTheme()
     const stats = this.source.getStats()
     const selection = this.source.getSelection()
+    const presetLabel = this.source.getPreset() ?? ''
+    const window = this.source.getContextWindow()
+    const used = stats.contextTokens ?? 0
+    const cacheMode = this.source.getCacheHitMode()
+    const rate = cacheMode === 'session'
+      ? stats.cacheHitRate
+      : stats.lastMessageCacheHitRate
+    const hasCache = (stats.cacheReadTokens > 0 || stats.cacheWriteTokens > 0) && rate !== undefined
+    const time = new Date().toLocaleTimeString('en-GB', { hour12: false })
+    const key = [
+      currentLocale().id,
+      arrowRight(),
+      presetLabel,
+      selection?.provider ?? '',
+      selection?.model ?? '',
+      selection?.reasoningEffort ?? '',
+      used,
+      window ?? '',
+      hasCache ? rate.toFixed(1) : '',
+      stats.msgCount,
+      stats.toolCallCount,
+      time,
+    ].join('\0')
+    if (
+      this.cachedLines !== undefined &&
+      this.cachedWidth === width &&
+      this.cachedTheme === theme &&
+      this.cachedKey === key
+    ) {
+      return this.cachedLines
+    }
 
-    const presetLabel = this.source.getPreset()
     const brandLabel = presetLabel ? `dsh(${presetLabel})` : 'dsh'
     const segs: Segment[] = [{ label: brandLabel, bgHex: POWERLINE.brand }]
     if (selection !== undefined) {
@@ -234,17 +295,6 @@ export class PowerlineFooter implements Component {
       })
     }
 
-    // Context usage: the current occupancy estimate (latest request's billed
-    // input + output + a CJK estimate of messages after it) vs. the model's
-    // window — NOT the inputTokens total, which only grows within a route
-    // segment (it resets on a provider/model change). Percent is capped at
-    // 100 (the window is a hard ceiling; the estimate can overshoot
-    // while it prices pending messages that a compaction will drop).
-    const window = this.source.getContextWindow()
-    // Defensive `?? 0`: a stats source without the field (any object missing
-    // contextTokens) degrades to an empty context instead of rendering
-    // `undefined`/`NaN` in the segment.
-    const used = stats.contextTokens ?? 0
     if (window !== undefined && window > 0) {
       const percent = Math.min(100, (used / window) * 100)
       segs.push({
@@ -255,17 +305,7 @@ export class PowerlineFooter implements Component {
       segs.push({ label: `🧠 ${fmtNum(used)}`, bgHex: POWERLINE.contextOk })
     }
 
-    // CH: the mode picks which usage sample the rate describes — the latest
-    // assistant message's own hit rate (the pi-tui / pi-powerline-footer
-    // semantics, the default) or the session-cumulative one over the whole
-    // session's input traffic. The visibility gate stays session-scope in
-    // both modes (any cache traffic this session), matching pi-powerline-
-    // footer's gate; the per-message rate is undefined until the first
-    // usage-bearing assistant message arrives.
-    const rate = this.source.getCacheHitMode() === 'session'
-      ? stats.cacheHitRate
-      : stats.lastMessageCacheHitRate
-    if ((stats.cacheReadTokens > 0 || stats.cacheWriteTokens > 0) && rate !== undefined) {
+    if (hasCache) {
       segs.push({ label: `⚡ CH${rate.toFixed(1)}%`, bgHex: POWERLINE.cache })
     }
     segs.push({ label: t('footer.seg.msgs', { count: stats.msgCount }), bgHex: POWERLINE.messages })
@@ -277,11 +317,15 @@ export class PowerlineFooter implements Component {
     // The clock must carry the palette foreground: the app paints the canvas
     // background itself, so unstyled text would fall back to the terminal's
     // default fg (black on many dark profiles) and vanish on the dark canvas.
-    const time = new Date().toLocaleTimeString('en-GB', { hour12: false })
-    const clock = ansiFg(this.getTheme().palette.fgDefault) + time + RESET
+    const clock = ansiFg(theme.palette.fgDefault) + time + RESET
     const clockWidth = visibleWidth(clock)
     const pad = Math.max(1, width - leftWidth - clockWidth)
 
-    return [truncateToWidth(left + ' '.repeat(pad) + clock, width)]
+    const lines = [truncateToWidth(left + ' '.repeat(pad) + clock, width)]
+    this.cachedWidth = width
+    this.cachedTheme = theme
+    this.cachedKey = key
+    this.cachedLines = lines
+    return lines
   }
 }

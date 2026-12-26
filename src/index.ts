@@ -907,8 +907,15 @@ export function apply(ctx: Context, config: TuiSettings): void {
     // Working/idle indicator in the fixed dock (hidden while idle).
     let loader: Loader | undefined
     let agentStatus: 'idle' | 'running' = 'idle'
+    let lastTurnErrored = false
     const setStatus = (status: 'idle' | 'running'): void => {
       agentStatus = status
+      if (status === 'running') {
+        lastTurnErrored = false
+        ui.setProgramStatus({ state: 'working' })
+      } else if (!lastTurnErrored) {
+        ui.setProgramStatus({ state: 'idle' })
+      }
       if (status === 'running') {
         if (loader === undefined) {
           loader = new Loader(
@@ -968,6 +975,10 @@ export function apply(ctx: Context, config: TuiSettings): void {
           ui.requestRender()
         }
         if (event.type === 'turn/end') {
+          if (!bridge.isReplaying() && event.data.reason.kind === 'error') {
+            lastTurnErrored = true
+            ui.setProgramStatus({ state: 'error', message: event.data.reason.error?.message ?? t('misc.turnFailed') })
+          }
           // Review B1, widened in v0.20.1 to EVERY ended turn: any turn end
           // can strand routed badges whose messages never got claimed AND no
           // longer exist in the inbox — aborted/failed turns are the obvious
@@ -1007,6 +1018,7 @@ export function apply(ctx: Context, config: TuiSettings): void {
         btwController.cancelAll()
         const resumed = await bridge.resume(SessionId(idRaw))
         refreshPermissionPreset()
+        ui.resetTextSelection()
         renderer.clear()
         liveWidgets.clear()
         const session = resumed.agent.session
@@ -1030,6 +1042,7 @@ export function apply(ctx: Context, config: TuiSettings): void {
         btwController.cancelAll()
         const resumed = await bridge.resume(SessionId(idRaw))
         refreshPermissionPreset()
+        ui.resetTextSelection()
         renderer.clear()
         liveWidgets.clear()
         const session = resumed.agent.session
@@ -1176,6 +1189,9 @@ export function apply(ctx: Context, config: TuiSettings): void {
       },
       setModalActive: active => {
         askUserActive = active
+        ui.setProgramStatus(active
+          ? { state: 'blocked', kind: 'question' }
+          : { state: agentStatus === 'running' ? 'working' : 'idle' })
       },
     }
     dialogDeps.openPanel = (questions, signal, timeouts) =>
@@ -1541,6 +1557,7 @@ export function apply(ctx: Context, config: TuiSettings): void {
             // /new and /resume (its snapshot belongs to the session left).
             btwController.cancelAll()
             refreshPermissionPreset()
+            ui.resetTextSelection()
             renderer.clear()
             liveWidgets.clear()
             // Replay the carried history (the /resume contract): the fork's
@@ -1704,6 +1721,7 @@ export function apply(ctx: Context, config: TuiSettings): void {
             try {
               await bridge.watchRemote(target.id)
               refreshPermissionPreset()
+              ui.resetTextSelection()
               renderer.clear()
               liveWidgets.clear()
               ui.requestRender()
@@ -1730,6 +1748,7 @@ export function apply(ctx: Context, config: TuiSettings): void {
         // replayed user messages next to a stale prompt echo. The live widget
         // drops the previous session's todos too (its agents already went via
         // the bridge's onLive([]) on resume reset).
+        ui.resetTextSelection()
         renderer.clear()
         liveWidgets.clear()
         // Replay seed history only: events at or above firstLiveSeq were
@@ -2064,6 +2083,7 @@ export function apply(ctx: Context, config: TuiSettings): void {
       // No agent → the badge cache must not serve the old session's preset
       // to a later one (the next prompt re-seeds it).
       refreshPermissionPreset()
+      ui.resetTextSelection()
       renderer.clear()
       // The widget's agents already cleared via the bridge's onLive([]); drop
       // the previous session's todos too.
@@ -2496,17 +2516,13 @@ export function apply(ctx: Context, config: TuiSettings): void {
     // time out silently on quiet terminals; the startup resolution stands.
     if (themePreference === 'auto') {
       ui.tui.setTerminalColorSchemeNotifications(true)
-      void (async () => {
-        const scheme = await ui.tui.queryTerminalColorScheme({ timeoutMs: 200 }).catch(() => undefined)
-        if (scheme === 'light' || scheme === 'dark') {
-          applyTheme(resolveTheme(process.env, scheme, themeRegistry))
-          return
-        }
-        const background = await ui.tui.queryTerminalBackgroundColor({ timeoutMs: 200 }).catch(() => undefined)
-        if (background !== undefined) {
-          applyTheme(resolveTheme(process.env, rgbIsLight(background) ? 'light' : 'dark', themeRegistry))
-        }
-      })()
+      const applyQueriedColors = (colors: { background?: { r: number; g: number; b: number } }): void => {
+        if (themePreferenceRef !== 'auto' || colors.background === undefined) return
+        applyTheme(resolveTheme(process.env, rgbIsLight(colors.background) ? 'light' : 'dark', themeRegistry))
+      }
+      void ui.tui.queryTerminalColors({ timeoutMs: 200, onLateReply: applyQueriedColors })
+        .then(applyQueriedColors)
+        .catch(() => undefined)
     }
     // Follow the terminal's live light/dark switches (CSI 997 pushes) while
     // the preference is 'auto' — the terminal flips its OS appearance and the
@@ -2726,6 +2742,7 @@ export function apply(ctx: Context, config: TuiSettings): void {
         // the exit hint below prints it once the terminal is back.
         const exitSessionId = bridge.getSessionId()
         try { await bridge.dispose() } catch { /* contained */ }
+        ui.setProgramStatus({ state: 'clear' })
         ui.dispose()
         setNoticeSink(undefined)
         try { await rootFiberOf(ctx).dispose() } catch { /* contained */ }
@@ -2762,6 +2779,7 @@ export function apply(ctx: Context, config: TuiSettings): void {
       // emits afterwards queues for the next registration — a failed
       // /reload rollback re-registers and consumes it once).
       setNoticeSink(undefined)
+      handle?.setProgramStatus({ state: 'clear' })
       // Stop the TUI FIRST, before the (possibly slow) agent teardown: the
       // terminal must be released while the fiber is still alone with it.
       // Deferring tui.stop() until after `await bridge.dispose()` lets any

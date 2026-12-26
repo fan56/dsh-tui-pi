@@ -215,6 +215,10 @@ export class OrchestratorDock implements Component {
   /** Synchronous catalog-name getter from the cached lookup (never awaits). */
   private readonly getModelName: (provider: string, model: string) => string
   private spinnerFrame = 0
+  private cachedWidth = -1
+  private cachedTheme: TuiTheme | undefined
+  private cachedKey = ''
+  private cachedLines: readonly string[] | undefined
 
   constructor(
     getTheme: () => TuiTheme,
@@ -228,7 +232,9 @@ export class OrchestratorDock implements Component {
     this.getModelName = getModelName
   }
 
-  invalidate(): void { /* stateless per frame — reads state & theme via getters */ }
+  invalidate(): void {
+    this.cachedLines = undefined
+  }
 
   /** Advance the spinner frame when active & running; returns true if repainted. */
   tick(): boolean {
@@ -237,14 +243,16 @@ export class OrchestratorDock implements Component {
     const running = this.isRunningFn() && state.reason !== 'done'
     if (!running) return false
     this.spinnerFrame = (this.spinnerFrame + 1) % AGENT_SPINNER_FRAMES.length
+    this.cachedLines = undefined
     return true
   }
 
   resetSpinner(): void {
     this.spinnerFrame = 0
+    this.cachedLines = undefined
   }
 
-  render(width: number): string[] {
+  render(width: number): readonly string[] {
     const state = this.getState()
     if (state.role === null) return []
     const isRunning = (state.running || this.isRunningFn()) && state.reason !== 'done'
@@ -253,25 +261,48 @@ export class OrchestratorDock implements Component {
       ? this.getModelName(state.selection.provider, state.selection.model)
       : ''
     const layout = buildOrchestratorDockLayout(state, isRunning, innerWidth, this.spinnerFrame, modelName)
-    if (layout === undefined) return []
-
     const theme = this.getTheme()
-    const bg = ansiBg(theme.palette.canvasSubtle)
-    const gap = `${bg}  ${RESET}`
-    const leftPlain = layout.left.map(s => s.text).join('  ')
-    const rightPlain = layout.right.map(s => s.text).join('  ')
-    const leftW = visibleWidth(leftPlain)
-    const rightW = visibleWidth(rightPlain)
-
-    if (leftW + 2 + rightW <= innerWidth) {
-      const leftStyled = layout.left.map(s => paintSegment(s, theme)).join(gap)
-      const rightStyled = layout.right.map(s => paintSegment(s, theme)).join(gap)
-      const pad = `${bg}${' '.repeat(innerWidth - leftW - rightW)}${RESET}`
-      return [`${bg} ${RESET}${leftStyled}${pad}${rightStyled}${bg} ${RESET}`]
+    const key = layout === undefined
+      ? ''
+      : [
+          ...layout.left.map(s => `${s.kind}:${s.text}`),
+          '|',
+          ...layout.right.map(s => `${s.kind}:${s.text}`),
+        ].join('\0')
+    if (
+      this.cachedLines !== undefined &&
+      this.cachedWidth === width &&
+      this.cachedTheme === theme &&
+      this.cachedKey === key
+    ) {
+      return this.cachedLines
     }
+    let lines: readonly string[]
+    if (layout === undefined) {
+      lines = []
+    } else {
+      const bg = ansiBg(theme.palette.canvasSubtle)
+      const gap = `${bg}  ${RESET}`
+      const leftPlain = layout.left.map(s => s.text).join('  ')
+      const rightPlain = layout.right.map(s => s.text).join('  ')
+      const leftW = visibleWidth(leftPlain)
+      const rightW = visibleWidth(rightPlain)
 
-    const clipped = formatOrchestratorDockPlain(state, isRunning, innerWidth, this.spinnerFrame, modelName)
-    const pad = ' '.repeat(Math.max(0, innerWidth - visibleWidth(clipped)))
-    return [`${bg} ${ansiFg(theme.palette.fgMuted)}${clipped}${pad} ${RESET}`]
+      if (leftW + 2 + rightW <= innerWidth) {
+        const leftStyled = layout.left.map(s => paintSegment(s, theme)).join(gap)
+        const rightStyled = layout.right.map(s => paintSegment(s, theme)).join(gap)
+        const pad = `${bg}${' '.repeat(innerWidth - leftW - rightW)}${RESET}`
+        lines = [`${bg} ${RESET}${leftStyled}${pad}${rightStyled}${bg} ${RESET}`]
+      } else {
+        const clipped = formatOrchestratorDockPlain(state, isRunning, innerWidth, this.spinnerFrame, modelName)
+        const pad = ' '.repeat(Math.max(0, innerWidth - visibleWidth(clipped)))
+        lines = [`${bg} ${ansiFg(theme.palette.fgMuted)}${clipped}${pad} ${RESET}`]
+      }
+    }
+    this.cachedWidth = width
+    this.cachedTheme = theme
+    this.cachedKey = key
+    this.cachedLines = lines
+    return lines
   }
 }

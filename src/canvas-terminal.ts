@@ -23,11 +23,11 @@
  * redraw (requestRender(true)).
  */
 
-import type { Terminal } from '@earendil-works/pi-tui'
+import type { ProgramStatus, Terminal } from '@earendil-works/pi-tui'
 
 const ENTER_ALT_SCREEN = '\x1b[?1049h'
 const EXIT_ALT_SCREEN = '\x1b[?1049l'
-const SGR = /\x1b\[([0-9;]*)m/g
+const CANVAS_SEQ = /\x1b\[(?:2([KJ])|([0-9;]*)m)/g
 
 /**
  * Which color channels an SGR parameter list resets to the terminal
@@ -93,22 +93,20 @@ export class CanvasTerminal implements Terminal {
       return
     }
     if (data.includes(ENTER_ALT_SCREEN)) this.active = true
-    if ((this.background === '' && this.foreground === '') || !this.active) {
+    if ((this.background === '' && this.foreground === '') || !this.active || !data.includes('\x1b[')) {
       this.inner.write(data)
       return
     }
-    // Injection happens only at erase-sequence boundaries and after
+    // Single-pass injection at erase-sequence boundaries and after
     // color-clearing resets; kitty image payloads are APC base64/hex and
     // never contain ESC bytes.
     const bg = this.background
     const fg = this.foreground
-    this.inner.write(data
-      .replaceAll('\x1b[2K', `${bg}\x1b[2K`)
-      .replaceAll('\x1b[2J', `${bg}\x1b[2J`)
-      .replace(SGR, (seq, params: string) => {
-        const clears = sgrClears(params)
-        return seq + (clears.bg ? bg : '') + (clears.fg ? fg : '')
-      }))
+    this.inner.write(data.replace(CANVAS_SEQ, (seq, erase: string | undefined, params: string | undefined) => {
+      if (erase !== undefined) return bg + seq
+      const clears = sgrClears(params ?? '')
+      return seq + (clears.bg ? bg : '') + (clears.fg ? fg : '')
+    }))
   }
 
   start(onInput: (data: string) => void, onResize: () => void): void {
@@ -117,6 +115,10 @@ export class CanvasTerminal implements Terminal {
 
   stop(): void {
     this.inner.stop()
+  }
+
+  restoreOnExit(before: string, after: string): void {
+    this.inner.restoreOnExit?.(before, after)
   }
 
   drainInput(maxMs?: number, idleMs?: number): Promise<void> {
@@ -165,5 +167,9 @@ export class CanvasTerminal implements Terminal {
 
   setProgress(active: boolean): void {
     this.inner.setProgress(active)
+  }
+
+  setProgramStatus(status: ProgramStatus): void {
+    this.inner.setProgramStatus?.(status)
   }
 }

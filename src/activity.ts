@@ -404,12 +404,19 @@ export class ToolPanel implements Component {
   private state: ToolState | undefined
   private height: PanelHeight = DEFAULT_PANEL_HEIGHT
   private readonly getTheme: () => TuiTheme
+  private cachedWidth = -1
+  private cachedTheme: TuiTheme | undefined
+  private cachedHeight: PanelHeight | undefined
+  private cachedState: ToolState | undefined
+  private cachedLines: readonly string[] | undefined
 
   constructor(getTheme: () => TuiTheme) {
     this.getTheme = getTheme
   }
 
-  invalidate(): void { /* stateless between renders — the theme comes via getTheme */ }
+  invalidate(): void {
+    this.cachedLines = undefined
+  }
 
   /** Whether the panel currently has content (drives the live tick). */
   isVisible(): boolean {
@@ -417,7 +424,9 @@ export class ToolPanel implements Component {
   }
 
   setHeight(height: PanelHeight): void {
+    if (this.height === height) return
     this.height = height
+    this.cachedLines = undefined
   }
 
   /** A new tool call: replaces the tracked tool with a pending one. */
@@ -431,6 +440,7 @@ export class ToolPanel implements Component {
       status: 'pending',
       bodyLines: detail === '' ? [] : [detail],
     }
+    this.cachedLines = undefined
   }
 
   /**
@@ -452,17 +462,29 @@ export class ToolPanel implements Component {
       for (const line of resultTextLines(data.block.content)) body.push(line)
     }
     state.bodyLines = body
+    this.cachedLines = undefined
     return true
   }
 
   hide(): void {
     this.state = undefined
+    this.cachedLines = undefined
   }
 
-  render(width: number): string[] {
+  render(width: number): readonly string[] {
     const state = this.state
     if (state === undefined) return []
     const theme = this.getTheme()
+    if (
+      state.endedAt !== undefined &&
+      this.cachedLines !== undefined &&
+      this.cachedWidth === width &&
+      this.cachedTheme === theme &&
+      this.cachedHeight === this.height &&
+      this.cachedState === state
+    ) {
+      return this.cachedLines
+    }
     const p = theme.palette
     const icon = state.status === 'pending' ? '⚙' : state.status === 'success' ? '✔' : '✘'
     const statusColor = state.status === 'pending'
@@ -472,6 +494,7 @@ export class ToolPanel implements Component {
     const elapsed = `${((end - state.startedAt) / 1000).toFixed(1)}s`
     const idPlain = clipRow(state.subject === '' ? state.name : `${state.name} ${state.subject}`, width, 2)
 
+    let out: readonly string[]
     if (this.height === '1') {
       const row = statusRow(
         width,
@@ -481,37 +504,41 @@ export class ToolPanel implements Component {
         lastNonBlankLine(state.bodyLines.join('\n')),
         text => ansiFg(statusColor) + text + RESET,
       )
-      return [row]
+      out = [row]
+    } else {
+      const boxWidth = panelBoxWidth(width)
+      const borderFg = ansiFg(p.panelBorder)
+      const bg = state.status === 'pending'
+        ? p.toolPanelBg
+        : state.status === 'success' ? p.successMuted : p.dangerMuted
+      const bgPrefix = ansiBg(bg)
+      const bodyRows: number | 'all' = this.height === 'all' ? 'all' : Number(this.height) - 1
+      const headerText = state.subject === '' ? `${state.name} · ${elapsed}` : `${state.name} ${state.subject} · ${elapsed}`
+      const headerInner = ansiFg(statusColor) + `${icon} ${clipRow(headerText, width, 2)}`
+      const cap = bodyRows === 'all' ? ALL_TOOL_RESULT_LINES : bodyRows
+      let lines = state.bodyLines
+      let marker = false
+      if (lines.length > cap) {
+        const dropped = lines.length - cap
+        lines = lines.slice(-cap)
+        lines[0] = `… (+${dropped} lines)`
+        marker = true
+      }
+      const styled = lines.map((line, i) => ansiFg(marker && i === 0 ? p.fgSubtle : p.fgMuted) + `  ${clipRow(line, width, 2)}`)
+      const body = panelBodyText(styled, boxWidth, borderFg, bodyRows)
+      out = [
+        bgRow(bgPrefix, panelTopBorder(boxWidth, borderFg)),
+        bgRow(bgPrefix, borderedRow(boxWidth, borderFg, headerInner)),
+        ...body.split('\n').map(row => bgRow(bgPrefix, row)),
+      ]
     }
-
-    // Boxed panel: top border + status-colored header + body tail + bottom
-    // border, on the pending/success/error tool surface.
-    const boxWidth = panelBoxWidth(width)
-    const borderFg = ansiFg(p.panelBorder)
-    const bg = state.status === 'pending'
-      ? p.toolPanelBg
-      : state.status === 'success' ? p.successMuted : p.dangerMuted
-    const bgPrefix = ansiBg(bg)
-    const bodyRows: number | 'all' = this.height === 'all' ? 'all' : Number(this.height) - 1
-    const headerText = state.subject === '' ? `${state.name} · ${elapsed}` : `${state.name} ${state.subject} · ${elapsed}`
-    const headerInner = ansiFg(statusColor) + `${icon} ${clipRow(headerText, width, 2)}`
-    // Body tail + drop marker at the row budget ('all' keeps up to
-    // ALL_TOOL_RESULT_LINES rows); the marker replaces the first visible row.
-    const cap = bodyRows === 'all' ? ALL_TOOL_RESULT_LINES : bodyRows
-    let lines = state.bodyLines
-    let marker = false
-    if (lines.length > cap) {
-      const dropped = lines.length - cap
-      lines = lines.slice(-cap)
-      lines[0] = `… (+${dropped} lines)`
-      marker = true
+    if (state.endedAt !== undefined) {
+      this.cachedWidth = width
+      this.cachedTheme = theme
+      this.cachedHeight = this.height
+      this.cachedState = state
+      this.cachedLines = out
     }
-    const styled = lines.map((line, i) => ansiFg(marker && i === 0 ? p.fgSubtle : p.fgMuted) + `  ${clipRow(line, width, 2)}`)
-    const body = panelBodyText(styled, boxWidth, borderFg, bodyRows)
-    return [
-      bgRow(bgPrefix, panelTopBorder(boxWidth, borderFg)),
-      bgRow(bgPrefix, borderedRow(boxWidth, borderFg, headerInner)),
-      ...body.split('\n').map(row => bgRow(bgPrefix, row)),
-    ]
+    return out
   }
 }

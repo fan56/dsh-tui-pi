@@ -233,7 +233,7 @@ class OrchestratorInspectorPanel implements Component {
   private bodyRows = 1
   private lineCount = 0
   private container: Container
-  private readonly widthCache = new Map<number, string[]>()
+  private readonly widthCache = new Map<number, readonly string[]>()
 
   constructor(
     tui: TUI,

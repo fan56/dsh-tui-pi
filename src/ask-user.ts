@@ -1574,6 +1574,9 @@ export function openAskUserPanel(
     }
 
     const panel: Component = {
+      // Tell pi-tui 1.12.0+ TuiAltScreen to forward viewport keys (PgUp/PgDn)
+      // to this docked modal instead of scrolling the transcript behind it.
+      capturesViewportInput: true,
       invalidate() { /* frames are re-rendered on demand */ },
       render(width: number): string[] {
         const theme = deps.theme()

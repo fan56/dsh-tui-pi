@@ -874,7 +874,7 @@ export class SettingsListPanel implements Component {
     return filterSettingsRows(this.rows, this.options.enableSearch === true ? this.filterQuery : '')
   }
 
-  render(width: number): string[] {
+  render(width: number): readonly string[] {
     if (this.submenu !== undefined) return this.submenu.render(width)
     const fns = panelThemeFns(this.theme)
     const { title, footer, enableSearch } = this.options
