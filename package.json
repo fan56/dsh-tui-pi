@@ -37,7 +37,7 @@
     "dsh-tui-pi": "bin/dsh-tui-pi",
     "dst": "bin/dsh-tui-pi"
   },
-  "license": "Apache-2.0",
+  "license": "SEE LICENSE IN LICENSE",
   "engines": {
     "node": "^24.22.3 || >=26.13.1"
   },
@@ -54,7 +54,8 @@
     "README.md",
     "LICENSE",
     "icon.svg",
-    "locale/*.json"
+    "locale/*.json",
+    "NOTICE"
   ],
   "scripts": {
     "link-closure": "node scripts/link-dsh-closure.mjs",

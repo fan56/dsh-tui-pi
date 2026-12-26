@@ -5,7 +5,6 @@
   <p>
     <a href="https://www.npmjs.com/package/@aiwayds/dsh-tui-pi"><img src="https://img.shields.io/npm/v/@aiwayds/dsh-tui-pi" alt="npm version"></a>
     <a href="https://github.com/fan56/dsh-tui-pi/actions/workflows/ci.yml"><img src="https://github.com/fan56/dsh-tui-pi/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
-    <a href="https://github.com/fan56/dsh-tui-pi/blob/main/package.json"><img src="https://img.shields.io/badge/license-Apache--2.0-2f6f4f" alt="License: Apache-2.0"></a>
     <a href="https://github.com/fan56/dsh-tui-pi/stargazers"><img src="https://img.shields.io/github/stars/fan56/dsh-tui-pi" alt="GitHub stars"></a>
   </p>
   <p>English | <a href="README.zh-CN.md">简体中文</a></p>
@@ -145,5 +144,5 @@ Also worth adding: [@aiwayds/dsh-topics-memory](https://github.com/fan56/dsh-top
 <div align="center">
   <p><strong>If this TUI makes your dsh days better</strong></p>
   <p><a href="https://github.com/fan56/dsh-tui-pi/stargazers">Star it on GitHub</a> · <a href="https://xhslink.cn/o/Qf1iWPJZiM">Follow the author on Xiaohongshu</a></p>
-  <p><sub>Apache-2.0 License · <a href="https://github.com/fan56/dsh-tui-pi">fan56/dsh-tui-pi</a></sub></p>
+  <p><sub>Apache 2.0-NC License · <a href="https://github.com/fan56/dsh-tui-pi">fan56/dsh-tui-pi</a></sub></p>
 </div>
