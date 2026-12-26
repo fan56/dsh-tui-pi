@@ -43,7 +43,7 @@ export function openApprovalPanel(deps: AskUserPanelDeps, request: ApprovalReque
     const details = approvalDetails(request)
     const detailText = new Text(details, 0, 0)
     let detailsWidth = -1
-    let content: string[] = []
+    let content: readonly string[] = []
     const finish = (outcome: ApprovalOutcome): void => {
       if (settled) return
       settled = true
@@ -98,6 +98,7 @@ export function openApprovalPanel(deps: AskUserPanelDeps, request: ApprovalReque
       deps.tui.hideOverlay()
       deps.tui.setFocus(panel)
       deps.setModalActive(true)
+      deps.tui.terminal?.setProgramStatus?.({ app: 'dsh', state: 'blocked', kind: 'permission' })
       signal.addEventListener('abort', abort, { once: true })
     } catch {
       finish('unavailable')

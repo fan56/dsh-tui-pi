@@ -213,7 +213,7 @@ class SearchPanel implements Component {
     this.child.invalidate()
   }
 
-  render(width: number): string[] {
+  render(width: number): readonly string[] {
     return this.child.render(width)
   }
 

@@ -356,3 +356,23 @@ test('rgbIsLight thresholds the OSC 11 background luminance', () => {
   // A mid-gray sits below the 0.5 luminance threshold.
   assert.ok(!rgbIsLight({ r: 128, g: 128, b: 128 }))
 })
+
+test('CanvasTerminal forwards setProgramStatus and restoreOnExit and passes escape-free writes straight through', () => {
+  const statusCalls = []
+  const restoreCalls = []
+  const inner = {
+    ...stubTerminal(20, 5),
+    setProgramStatus(status) { statusCalls.push(status) },
+    restoreOnExit(before, after) { restoreCalls.push([before, after]) },
+  }
+  const term = new CanvasTerminal(inner)
+  term.setCanvasBackground(BG)
+  term.write('plain ascii text')
+  assert.equal(inner.writes.at(-1), 'plain ascii text', 'escape-free chunk passes through untouched')
+
+  term.setProgramStatus({ state: 'working', app: 'dsh' })
+  assert.deepEqual(statusCalls, [{ state: 'working', app: 'dsh' }])
+
+  term.restoreOnExit('BEFORE', 'AFTER')
+  assert.deepEqual(restoreCalls, [['BEFORE', 'AFTER']])
+})

@@ -46,6 +46,10 @@ function fillLine(theme: TuiTheme, line: string, width: number): string {
 export class FramedOverlay implements Component {
   private readonly getTheme: () => TuiTheme
   private readonly child: Component
+  private cachedWidth = -1
+  private cachedTheme: TuiTheme | undefined
+  private cachedChildLines: readonly string[] | undefined
+  private cachedLines: readonly string[] | undefined
 
   /** A theme is either a fixed palette or a live getter (re-read per render). */
   constructor(theme: TuiTheme | (() => TuiTheme), child: Component) {
@@ -54,26 +58,44 @@ export class FramedOverlay implements Component {
   }
 
   invalidate(): void {
+    this.cachedLines = undefined
+    this.cachedChildLines = undefined
     this.child.invalidate()
   }
 
-  render(width: number): string[] {
+  render(width: number): readonly string[] {
     const contentWidth = Math.max(1, width - 2)
     // Live read: a mid-overlay theme hot-swap applies to the frame too.
     const theme = this.getTheme()
+    const childLines = this.child.render(contentWidth)
+    if (
+      this.cachedLines !== undefined &&
+      this.cachedWidth === width &&
+      this.cachedTheme === theme &&
+      this.cachedChildLines !== undefined &&
+      this.cachedChildLines.length === childLines.length &&
+      this.cachedChildLines.every((line, i) => line === childLines[i])
+    ) {
+      return this.cachedLines
+    }
     const borderFg = ansiFg(theme.palette.panelBoxBorder)
     const border = (chars: string) => borderFg + chars + RESET
     // Side-bordered content row: the child's own styling runs between the
     // two `│`s; fillLine re-applies the backdrop after any mid-line RESETs.
     const content = (line: string) => `${borderFg}│${line}${borderFg}│`
     const blankRow = `${borderFg}│${' '.repeat(contentWidth)}│`
-    return [
+    const framed = [
       fillLine(theme, border(`┌${'─'.repeat(contentWidth)}┐`), width),
       fillLine(theme, blankRow, width),
-      ...this.child.render(contentWidth).map(line => fillLine(theme, content(line), width)),
+      ...childLines.map(line => fillLine(theme, content(line), width)),
       fillLine(theme, blankRow, width),
       fillLine(theme, border(`└${'─'.repeat(contentWidth)}┘`), width),
     ]
+    this.cachedWidth = width
+    this.cachedTheme = theme
+    this.cachedChildLines = [...childLines]
+    this.cachedLines = framed
+    return framed
   }
 
   handleInput(data: string): void {

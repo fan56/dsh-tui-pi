@@ -699,7 +699,7 @@ class ModelsCategoryView implements Component {
     this.list?.invalidate()
   }
 
-  render(width: number): string[] {
+  render(width: number): readonly string[] {
     return this.list === undefined ? [] : this.list.render(width)
   }
 
@@ -832,7 +832,7 @@ export class AddProviderFlow implements Component {
     this.list?.invalidate()
   }
 
-  render(width: number): string[] {
+  render(width: number): readonly string[] {
     if (this.direct !== undefined) return this.direct.render(width)
     if (this.empty) {
       const fns = panelThemeFns(this.theme)

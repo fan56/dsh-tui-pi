@@ -32,6 +32,7 @@ import {
   TuiAltScreen,
   VStack,
   type AutocompleteProvider,
+  type ProgramStatus,
   type TUI,
 } from '@earendil-works/pi-tui'
 import { CanvasTerminal } from './canvas-terminal.ts'
@@ -41,8 +42,8 @@ import { hardExit } from './hard-exit.ts'
 import { mergeKeyBindings, resolveKeyAction, type KeyAction, type KeyBindings } from './keymap.ts'
 import { mouseDisableSequence, mouseEnableSequence, resolveMouseMode } from './mouse-mode.ts'
 import { consumeRightClickPaste } from './ask-user.ts'
-import { ansiBg, ansiFg, RESET, resolveTheme, type ThemePreference, type TuiTheme } from './theme/index.ts'
-import type { Palette } from './theme/palette.ts'
+import { ansiBg, ansiFg, BOLD, RESET, resolveTheme, type ThemePreference, type TuiTheme } from './theme/index.ts'
+import { hexIsLight, type Palette } from './theme/palette.ts'
 import { clipToWidth } from './text.ts'
 
 export interface StartTuiOptions {
@@ -142,6 +143,10 @@ export interface TuiHandle {
   setEditorPermissionProvider(provider: () => string | undefined): void
   /** Swap the user keybindings live (`/hotkeys` writes → apply immediately). */
   setKeyBindings(bindings: Partial<KeyBindings>): void
+  /** Report program status (OSC 7501) on terminals that support it. */
+  setProgramStatus(status: Omit<ProgramStatus, 'app'>): void
+  /** Drop any active fullscreen text selection (e.g. before clearing the transcript). */
+  resetTextSelection(): void
 }
 
 /**
@@ -180,9 +185,26 @@ export function startTui(options: StartTuiOptions = {}): TuiHandle {
   // under tmux) — pi-tui's mouse handling (wheel, selection, scrollbar,
   // right-click paste) parses and consumes events regardless of who enabled
   // the terminal mode.
+  // Mutable theme ref: `applyTheme` swaps it and every later read (handle
+  // getter, baked closures below) observes the new bundle on the next call.
+  let themeRef: TuiTheme = resolveTheme(process.env, options.themePreference ?? 'auto', options.themeRegistry)
+  const contrastOn = (hex: string): string => ansiFg(hexIsLight(hex) ? '#1f2328' : '#FFFFFF')
   const mouseMode = resolveMouseMode()
   const tui = new TuiAltScreen(terminal, true, undefined, {
     mouse: false,
+    wheelScrollLines: 'auto',
+    scrollToEndIndicator: () => {
+      const accent = themeRef.palette.accent
+      return `${ansiBg(accent)}${BOLD}${contrastOn(accent)} ↓ Jump to latest ${RESET}`
+    },
+    searchMatchStyle: text => `${ansiBg(themeRef.palette.attentionMuted)}${ansiFg(themeRef.palette.fgDefault)}${text}${RESET}`,
+    searchCurrentMatchStyle: text => {
+      const accent = themeRef.palette.accent
+      return `${ansiBg(accent)}${BOLD}${contrastOn(accent)}${text}${RESET}`
+    },
+    searchNavigationButtonStyle: (text, hovered) => hovered
+      ? `${ansiBg(themeRef.palette.accent)}${BOLD}${contrastOn(themeRef.palette.accent)}${text}${RESET}`
+      : `${ansiBg(themeRef.palette.canvasSubtle)}${ansiFg(themeRef.palette.fgMuted)}${text}${RESET}`,
     // Selection copy rides the same dsh-owned mouse events: releasing a
     // drag selection copies through our clipboard ladder (native pbcopy/
     // wl-copy/xclip/xsel/clip + OSC 52 with a verified success path) —
@@ -191,9 +213,6 @@ export function startTui(options: StartTuiOptions = {}): TuiHandle {
     // passthrough. DSH_TUI_COPY_ON_SELECT=0 keeps selection visual-only.
     ...selectionCopyOptions(),
   })
-  // Mutable theme ref: `applyTheme` swaps it and every later read (handle
-  // getter, baked closures below) observes the new bundle on the next call.
-  let themeRef: TuiTheme = resolveTheme(process.env, options.themePreference ?? 'auto', options.themeRegistry)
   // App-owned canvas: the write-stream decorator injects the palette's
   // canvas colors around every erase sequence and after every color reset
   // (BCE + re-injection — see canvas-terminal.ts), so a theme switch
@@ -228,14 +247,15 @@ export function startTui(options: StartTuiOptions = {}): TuiHandle {
     follow: 'end',
     primary: true,
     overscroll: 'chain',
+    scrollbar: 'auto',
+    scrollbarTrackStyle: text => ansiFg(themeRef.palette.borderMuted) + text + RESET,
+    scrollbarThumbStyle: text => ansiFg(themeRef.palette.accent) + text + RESET,
   })
 
   const status = new Container()
-  // The editor is rebuilt under `applyTheme` (its border/info colors are
-  // baked at construction), so it must be a mutable binding and the dock
-  // must be rebuilt in place below.
-  let editor = new CwdBorderEditor(tui, themeRef.editor, process.cwd(), {
+  const makeEditor = () => new CwdBorderEditor(tui, themeRef.editor, process.cwd(), {
     infoColor: text => ansiFg(themeRef.palette.fgMuted) + text + RESET,
+    branchColor: text => ansiFg(themeRef.palette.accent) + text + RESET,
     // `$` direct-pop fallback (ticket 07): pi-tui's auto-trigger branch for
     // symbol triggers does not fire for `$` on this version (real-tui
     // verified) — a leading `$` forces the file completion (the workflow
@@ -247,6 +267,10 @@ export function startTui(options: StartTuiOptions = {}): TuiHandle {
       if (lastLine === '$') editor.handleInput('\t')
     },
   })
+  // The editor is rebuilt under `applyTheme` (its border/info colors are
+  // baked at construction), so it must be a mutable binding and the dock
+  // must be rebuilt in place below.
+  let editor = makeEditor()
   // User keybindings overrides — mutable so `/hotkeys` can live-apply a
   // write without restarting the TUI (see `setKeyBindings`).
   let keyBindingsRef: Partial<KeyBindings> | undefined = options.keyBindings
@@ -325,9 +349,7 @@ export function startTui(options: StartTuiOptions = {}): TuiHandle {
     const history = editor.getHistory()
     const browse = editor.getBrowseState()
     const hadFocus = editor.focused
-    const next = new CwdBorderEditor(tui, themeRef.editor, process.cwd(), {
-      infoColor: text => ansiFg(themeRef.palette.fgMuted) + text + RESET,
-    })
+    const next = makeEditor()
     next.setText(text)
     next.onSubmit = editor.onSubmit
     // `addToHistory` unshifts, so reseed oldest→newest to land in the same
@@ -460,6 +482,12 @@ export function startTui(options: StartTuiOptions = {}): TuiHandle {
     },
     setKeyBindings(bindings: Partial<KeyBindings>) {
       keyBindingsRef = bindings
+    },
+    setProgramStatus(status: Omit<ProgramStatus, 'app'>) {
+      terminal.setProgramStatus({ app: 'dsh', ...status })
+    },
+    resetTextSelection() {
+      tui.resetTextSelection()
     },
   }
 

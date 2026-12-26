@@ -200,6 +200,10 @@ export class TranscriptRenderer {
   /** Incremental Orchestrator state + mounted phase/final card components. */
   private readonly orchestrator = new OrchestratorStateFold()
   private readonly orchestratorCards = new Map<string, OrchestratorPhaseCardComponent>()
+  /** Live references to welcome header Text nodes for O(1) in-place relayout(). */
+  private welcomeBanner: Text | undefined
+  private welcomeStartupTexts: Text[] = []
+  private welcomeQuote: Text | undefined
 
   constructor(
     doc: Container,
@@ -549,9 +553,32 @@ export class TranscriptRenderer {
    */
   relayout(): void {
     if (this.replay.length === 0) return
-    const ops = [...this.replay]
-    this.clear()
-    for (const op of ops) this.applyOp(op)
+    if (this.welcomeBanner !== undefined) {
+      // Fast path: update width-dependent startup chrome in place without
+      // clearing the transcript, re-parsing Markdown, or losing scroll anchor.
+      const cols = process.stdout.columns
+      this.welcomeBanner.setText(buildWelcomeBanner(cols))
+      if (this.startupInfo !== undefined) {
+        const lines = formatStartupInfoLines(this.startupInfo, cols)
+        if (lines.length !== this.welcomeStartupTexts.length) {
+          const ops = [...this.replay]
+          this.clear()
+          for (const op of ops) this.applyOp(op)
+          this.requestRender()
+          return
+        }
+        const fg = ansiFg(this.theme.palette.fgSubtle)
+        for (let i = 0; i < lines.length; i++) {
+          this.welcomeStartupTexts[i]!.setText(fg + lines[i]! + RESET)
+        }
+      }
+      if (this.welcomeQuote !== undefined) {
+        const quote = clipToWidth(`🐳 ${formatDailyQuote(this.dailyQuote)}`, (cols ?? Infinity) - 2)
+        this.welcomeQuote.setText(ansiFg(this.theme.palette.fgSubtle) + quote + RESET)
+      }
+    }
+    // All non-welcome components wrap dynamically in render(width); preserve
+    // their instances and ScrollView's ChildLinesAnchor scroll position.
     this.requestRender()
   }
 
@@ -567,6 +594,9 @@ export class TranscriptRenderer {
     this.replay.length = 0
     this.orchestrator.reset()
     this.orchestratorCards.clear()
+    this.welcomeBanner = undefined
+    this.welcomeStartupTexts = []
+    this.welcomeQuote = undefined
     this.doc.clear()
   }
 
@@ -633,15 +663,20 @@ export class TranscriptRenderer {
    * — ANSI never goes through the clipper), so it never wraps.
    */
   private renderWelcome(): void {
+    const cols = process.stdout.columns
     this.doc.addChild(new Spacer(1))
-    this.doc.addChild(new Text(buildWelcomeBanner(process.stdout.columns), 1, 0))
+    this.welcomeBanner = new Text(buildWelcomeBanner(cols), 1, 0)
+    this.doc.addChild(this.welcomeBanner)
     this.doc.addChild(new Spacer(1))
     // The config summary (mcp/skills/plugins) when the startup snapshot
     // resolved: same fgSubtle treatment and width budget as the quote below
     // — plain text clipped BEFORE styling (formatStartupInfoLines clips).
+    this.welcomeStartupTexts = []
     if (this.startupInfo !== undefined) {
-      for (const line of formatStartupInfoLines(this.startupInfo, process.stdout.columns)) {
-        this.doc.addChild(new Text(ansiFg(this.theme.palette.fgSubtle) + line + RESET, 1, 0))
+      for (const line of formatStartupInfoLines(this.startupInfo, cols)) {
+        const node = new Text(ansiFg(this.theme.palette.fgSubtle) + line + RESET, 1, 0)
+        this.welcomeStartupTexts.push(node)
+        this.doc.addChild(node)
       }
       this.doc.addChild(new Spacer(1))
     }
@@ -649,8 +684,9 @@ export class TranscriptRenderer {
     // 🐳 「…」: whale-prefix the caption (same icon that speaks inline in
     // chat) before clipping so the clip is width-safe over the full plain
     // text (🐳 is 2 visible columns, plus the one separating space).
-    const quote = clipToWidth(`🐳 ${formatDailyQuote(this.dailyQuote)}`, (process.stdout.columns ?? Infinity) - 2)
-    this.doc.addChild(new Text(ansiFg(this.theme.palette.fgSubtle) + quote + RESET, 1, 0))
+    const quote = clipToWidth(`🐳 ${formatDailyQuote(this.dailyQuote)}`, (cols ?? Infinity) - 2)
+    this.welcomeQuote = new Text(ansiFg(this.theme.palette.fgSubtle) + quote + RESET, 1, 0)
+    this.doc.addChild(this.welcomeQuote)
     this.doc.addChild(new Spacer(1))
     this.requestRender()
   }

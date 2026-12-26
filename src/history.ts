@@ -311,7 +311,7 @@ class TurnDetailPane implements Component {
    * Cleared on rebuild (the only time content changes); bounded because the
    * realistic width set is two (measure + allocated) per terminal size.
    */
-  private readonly widthCache = new Map<number, string[]>()
+  private readonly widthCache = new Map<number, readonly string[]>()
 
   constructor(theme: TuiTheme, requestRender: () => void) {
     this.theme = theme

@@ -50,7 +50,7 @@ import { columnWidths, padCell, TABLE_SEP, type TableColumn } from './panels.ts'
 import { SPAWN_TOOLS } from './subagent-policy.ts'
 import { ansiFg, RESET, type TuiTheme } from './theme/index.ts'
 import { clipToWidth, visibleWidth } from './text.ts'
-import { t } from './i18n/index.ts'
+import { currentLocale, t } from './i18n/index.ts'
 
 /** Refresh interval of the live surfaces (spinner + elapsed columns). */
 export const AGENT_TICK_MS = 100
@@ -128,26 +128,48 @@ export class TodosPanel implements Component {
   private todos: readonly { content: string; status: string }[] = []
   private suppressed = false
   private readonly getTheme: () => TuiTheme
+  private cachedWidth = -1
+  private cachedTheme: TuiTheme | undefined
+  private cachedTodos: readonly { content: string; status: string }[] | undefined
+  private cachedSuppressed = false
+  private cachedLocale = ''
+  private cachedLines: readonly string[] | undefined
 
   constructor(getTheme: () => TuiTheme) {
     this.getTheme = getTheme
   }
 
-  invalidate(): void { /* stateless between renders - the theme comes via getTheme */ }
+  invalidate(): void {
+    this.cachedLines = undefined
+  }
 
   /** Replace the todos snapshot (`todo/write` events, replay, /new). */
   setTodos(todos: readonly { content: string; status: string }[]): void {
     this.todos = todos
+    this.cachedLines = undefined
   }
 
   /** Suppress rendering while Orchestrator phase cards & dock own the todo view. */
   setSuppressed(suppressed: boolean): void {
+    if (this.suppressed === suppressed) return
     this.suppressed = suppressed
+    this.cachedLines = undefined
   }
 
-  render(width: number): string[] {
+  render(width: number): readonly string[] {
     if (this.suppressed || this.todos.length === 0 || this.todos.every(todo => todo.status === 'completed')) return []
     const theme = this.getTheme()
+    const locale = currentLocale().id
+    if (
+      this.cachedLines !== undefined &&
+      this.cachedWidth === width &&
+      this.cachedTheme === theme &&
+      this.cachedTodos === this.todos &&
+      this.cachedSuppressed === this.suppressed &&
+      this.cachedLocale === locale
+    ) {
+      return this.cachedLines
+    }
     const p = theme.palette
     const boxWidth = panelBoxWidth(width)
     const borderFg = ansiFg(p.borderDefault)
@@ -155,13 +177,6 @@ export class TodosPanel implements Component {
     const colWidths = columnWidths(innerWidth, TODO_COLUMNS())
     const subtle = (text: string) => ansiFg(p.fgSubtle) + text + RESET
 
-    // The visible window: at most TODO_MAX_ROWS entries, ranked in_progress →
-    // pending → completed (stable within the active groups, done NEWEST
-    // first) and displayed back in plan order with their GLOBAL numbers. Done
-    // rows rank last, so a list longer than the window shows the active front
-    // and the pending queue; in the tail (fewer live rows than slots) the
-    // freshest ☑ rows fill in beside the frontier, keeping the window a
-    // pinned 5-row viewport that slides forward as the run advances.
     const window = this.todos
       .map((todo, index) => ({ todo, index }))
       .sort((a, b) => statusRank(a.todo.status) - statusRank(b.todo.status)
@@ -169,8 +184,6 @@ export class TodosPanel implements Component {
       .slice(0, TODO_MAX_ROWS)
       .sort((a, b) => a.index - b.index)
 
-    // Header row of the panel: `● Todos (done/total)` in the accent/subtle
-    // pair, plus a `· showing 4-8` range hint whenever the window hides rows.
     const done = this.todos.filter(todo => todo.status === 'completed').length
     const showing = window.length < this.todos.length
       ? subtle(t('misc.todos.showing', { ranges: compactRanges(window.map(entry => entry.index + 1)) }))
@@ -179,9 +192,6 @@ export class TodosPanel implements Component {
       + subtle(`(${done}/${this.todos.length})`) + showing
     const out = [panelTopBorder(boxWidth, borderFg), borderedRow(boxWidth, borderFg, headerInner)]
 
-    // Table header: every cell padded to its column so the rows align, each
-    // painted in the subtle foreground (secondary info — matches the idx
-    // column below).
     out.push(borderedRow(
       boxWidth,
       borderFg,
@@ -189,12 +199,9 @@ export class TodosPanel implements Component {
     ))
 
     for (const { todo, index } of window) {
-      // Plain (clipped+padded) cells FIRST, ANSI after - the panel-line rule.
       const idxCell = padCell(String(index + 1), colWidths[0], 'right')
       const iconCell = padCell(todoIcon(todo.status), colWidths[1])
       const contentCell = padClip(todo.content, colWidths[2])
-      // One color per status across the icon and content cells (the icon has
-      // its own column here - no baked-in prefix from theme.chat.todo*).
       const color = todo.status === 'completed'
         ? p.success
         : todo.status === 'in_progress' ? p.attention : p.fgSubtle
@@ -207,6 +214,12 @@ export class TodosPanel implements Component {
     }
 
     out.push(panelBottomBorder(boxWidth, borderFg))
+    this.cachedWidth = width
+    this.cachedTheme = theme
+    this.cachedTodos = this.todos
+    this.cachedSuppressed = this.suppressed
+    this.cachedLocale = locale
+    this.cachedLines = out
     return out
   }
 }

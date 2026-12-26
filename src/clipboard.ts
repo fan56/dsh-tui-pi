@@ -39,6 +39,7 @@
 
 import { execFile as execFileCb } from 'node:child_process'
 import { Buffer } from 'node:buffer'
+import { getNativeClipboard, type NativeClipboard } from '@earendil-works/pi-tui'
 
 /** Max UTF-8 byte length we accept into the OSC 52 write sequence. */
 const OSC52_MAX_BYTES = 65536
@@ -71,6 +72,8 @@ export interface ClipboardImpl {
   execFile: ExecFileFn
   write: (chunk: string) => void
   env: ClipboardEnv
+  /** Optional in-process native clipboard backend (pi-tui 1.12+). */
+  native?: Pick<NativeClipboard, 'getText' | 'setText'>
 }
 
 /**
@@ -96,7 +99,7 @@ function makeDefaultExecFile(): ExecFileFn {
   })
 }
 
-/** Default impl: real process, real env. */
+/** Default impl: real process, real env, native clipboard when available. */
 export const defaultImpl: ClipboardImpl = {
   execFile: makeDefaultExecFile(),
   write: chunk => { process.stdout.write(chunk) },
@@ -104,6 +107,9 @@ export const defaultImpl: ClipboardImpl = {
     platform: process.platform,
     waylandDisplay: process.env.WAYLAND_DISPLAY,
     display: process.env.DISPLAY,
+  },
+  get native() {
+    return getNativeClipboard()
   },
 }
 
@@ -172,6 +178,15 @@ export function readCommandsForPlatform(env: ClipboardEnv): readonly { cmd: stri
 }
 
 /**
+ * On Linux Wayland+XWayland sessions, pi-tui's `linux-x11` helper targets the
+ * XWayland selection rather than the native Wayland clipboard. Keep `wl-copy` /
+ * `wl-paste` as the authoritative path whenever `WAYLAND_DISPLAY` is set.
+ */
+function canUseNativeClipboard(env: ClipboardEnv): boolean {
+  return !(env.platform === 'linux' && env.waylandDisplay !== undefined && env.waylandDisplay !== '')
+}
+
+/**
  * Copy `text` to the system clipboard.
  *
  * Returns `true` when either the OSC 52 path succeeded AND we wrote a small
@@ -194,6 +209,12 @@ export async function writeClipboard(text: string, impl: ClipboardImpl = default
       osc52Ok = true
     } catch { /* terminal may have closed — give up on this path */ }
   }
+  if (canUseNativeClipboard(impl.env) && impl.native?.setText !== undefined) {
+    try {
+      await impl.native.setText(text)
+      return true
+    } catch { /* fall through to external write ladder */ }
+  }
   const ladder = writeCommandsForPlatform(impl.env)
   const localOk = await runWriteLadder(ladder, text, impl)
   return osc52Ok || localOk
@@ -208,6 +229,13 @@ export async function writeClipboard(text: string, impl: ClipboardImpl = default
  * has been cached as "unavailable" (no command found on the ladder).
  */
 export async function readClipboard(impl: ClipboardImpl = defaultImpl): Promise<string | null> {
+  if (canUseNativeClipboard(impl.env) && impl.native !== undefined) {
+    try {
+      const value = await impl.native.getText()
+      if (typeof value === 'string') return value
+      if (value === null) return null
+    } catch { /* fall through to external read ladder */ }
+  }
   if (readUnavailable.has(impl.env.platform)) return null
   const ladder = readCommandsForPlatform(impl.env)
   for (const { cmd, args } of ladder) {

@@ -1,5 +1,34 @@
 # Changelog
 
+## 3.6.0 (2026-12-26)
+
+### Added
+- **Upgraded `@earendil-works/pi-tui` from `0.85.1` to `1.12.0`** and adopted new terminal capabilities:
+  - **OSC 7501 program status** (`working` / `idle` / `error` / `blocked` for `question` & `permission` / `clear`) via `CanvasTerminal.setProgramStatus()` and `TuiHandle.setProgramStatus()`.
+  - **Smooth accelerated mouse-wheel scrolling** (`wheelScrollLines: 'auto'`).
+  - **Themed auto-hiding transcript scrollbar** (`borderMuted` track, `accent` thumb) on the primary `ScrollView`.
+  - **Clickable `↓ Jump to latest` scroll-to-end indicator** with automatic dark/light foreground contrast against the active theme's accent.
+  - **Themed in-transcript search highlights** (`searchMatchStyle`, `searchCurrentMatchStyle`, `searchNavigationButtonStyle`).
+  - **`resetTextSelection()`** on `/new`, `/resume`, fork, and remote-watch session switches so stale drag selections never survive a transcript clear.
+  - **`capturesViewportInput: true`** on the docked `ask-user` panel so viewport keys (`PgUp`/`PgDn`) route to the active modal.
+  - **In-process native clipboard fast path** via `getNativeClipboard()` on platforms where it matches the authoritative selection (Linux Wayland+XWayland sessions continue using `wl-copy`/`wl-paste`).
+
+### Changed
+- **Unified confirmation dialogs into `src/confirm-dialog.ts`**: `repair-dialog.ts`, `route-dialog.ts`, `history-fork.ts`, `stop-dialog.ts`, and `preset-dialog.ts` are now thin facades over a single reducer, cached panel component (with a subtle `─` title divider), and `PanelHost` launcher, keeping all existing exports and i18n wording intact.
+- **Deduplicated color and text helpers**: exported shared `parseHexRgb()` in `src/theme/palette.ts`, added bounded memoization (`ANSI_CACHE_MAX = 512`) to `ansiFg()`/`ansiBg()` in `src/theme/index.ts`, and reused `lastNonBlankLine()` in `src/session.ts` (removing duplicate `stripAnsi`/`lastBufferLine`).
+- **Render-path optimizations for `pi-tui 1.12.0` `ChildLines`**:
+  - Added identity-preserving render caches (cleared on `invalidate()` / state / width / theme / locale / icon-set changes) to `PowerlineFooter`, `FooterHint`, `TodosPanel`, settled `ToolPanel`, `FramedOverlay`, `OrchestratorDock`, and `ConfirmDialogPanel`.
+  - Converted `CanvasTerminal.write()` from 3 full-string passes to an escape-free fast path plus a single combined `CANVAS_SEQ` regex.
+  - Replaced `TranscriptRenderer.relayout()` full conversation replay on resize with O(1) in-place updates for the welcome banner/summary/quote (preserving parsed `Markdown` nodes and `ScrollView` scroll anchors, including after `/new` and `/resume`).
+- **UI polish**: contrast-safe Markdown `heading` (`accent` when `>= 4.5:1`, else `fgDefault`), inline `code` (`accent` on `canvasSubtle` with the same contrast guard), `quoteBorder` (`panelBoxBorder`), and subtle `accent` tint on the git branch segment in `CwdBorderEditor`.
+- **Compatibility updates for `pi-tui 1.12.0`**: migrated startup theme detection from removed `queryTerminalColorScheme`/`queryTerminalBackgroundColor` to `queryTerminalColors({ timeoutMs: 200, onLateReply })`, forwarded `restoreOnExit()` in `CanvasTerminal`, copied `[...super.render(width)]` in `CwdBorderEditor.render()` before rewriting line 0, and updated `Component.render(width)` annotations to `readonly string[]`.
+
+### Fixed
+- **Prevented `RouteDialogPanel` clipping on 24-row terminals**: removed the `maxHeight: '30%'` override so it uses `openConfirmDialog`'s default `'75%'` headroom (18 rows at 24 rows).
+- **Hardened OSC 7501 status updates**: guarded optional `deps.tui.terminal?.setProgramStatus?.(...)` in `src/approval.ts` for terminal-less test hosts, and gated `turn/end` error reporting with `!bridge.isReplaying()` + `lastTurnErrored` so `/resume` replays never emit spurious errors and trailing `idle` events never overwrite a turn error status.
+- **Pinned non-graphics capabilities in `test/image-blocks.test.mjs`** (restored in `test.after`) so `pnpm test` passes cleanly inside Ghostty, Kitty, iTerm2, and WezTerm.
+- Added `test/confirm-dialog.test.mjs` and `test/stability-regression.test.mjs` (bringing the suite to **1,676 tests** across 105 files).
+
 ## 3.5.0 (2026-12-23)
 
 ### Changed

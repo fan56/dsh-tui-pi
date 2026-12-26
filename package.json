@@ -1,6 +1,6 @@
 {
   "name": "@aiwayds/dsh-tui-pi",
-  "version": "3.5.0",
+  "version": "3.6.0",
   "description": "A fully-featured pi-style terminal UI for DeepSeek Harness (dsh) — history look-back & fork-at-turn, guided preset switching, live subagent steering, model profiles & themes",
   "repository": {
     "type": "git",
@@ -77,7 +77,7 @@
     "@aiwayds/dsh-profile-switch": "^0.4.3",
     "@aiwayds/dsh-subagent-registry": "^0.20.1",
     "@aiwayds/dsh-web-search-anysearch": "^0.9.1",
-    "@earendil-works/pi-tui": "0.85.1"
+    "@earendil-works/pi-tui": "1.12.0"
   },
   "peerDependencies": {
     "@deepseek-ai/dsh-settings": ">=0.3.0-rc.1 <0.4.0",

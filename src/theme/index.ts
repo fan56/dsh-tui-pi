@@ -6,22 +6,34 @@
  */
 
 import type { EditorTheme, MarkdownTheme, SelectListTheme } from '@earendil-works/pi-tui'
-import { detectDarkPalette, githubDark, githubLight, type Palette } from './palette.ts'
+import { detectDarkPalette, githubDark, githubLight, hexContrast, parseHexRgb, type Palette } from './palette.ts'
 
-/** Truecolor ANSI foreground for a hex color. */
+const ANSI_CACHE_MAX = 512
+const fgCache = new Map<string, string>()
+const bgCache = new Map<string, string>()
+
+/** Truecolor ANSI foreground for a hex color (bounded memoization). */
 export function ansiFg(hex: string): string {
-  const r = parseInt(hex.slice(1, 3), 16)
-  const g = parseInt(hex.slice(3, 5), 16)
-  const b = parseInt(hex.slice(5, 7), 16)
-  return `\x1b[38;2;${r};${g};${b}m`
+  let cached = fgCache.get(hex)
+  if (cached === undefined) {
+    if (fgCache.size >= ANSI_CACHE_MAX) fgCache.clear()
+    const { r, g, b } = parseHexRgb(hex)
+    cached = `\x1b[38;2;${r};${g};${b}m`
+    fgCache.set(hex, cached)
+  }
+  return cached
 }
 
-/** Truecolor ANSI background for a hex color. */
+/** Truecolor ANSI background for a hex color (bounded memoization). */
 export function ansiBg(hex: string): string {
-  const r = parseInt(hex.slice(1, 3), 16)
-  const g = parseInt(hex.slice(3, 5), 16)
-  const b = parseInt(hex.slice(5, 7), 16)
-  return `\x1b[48;2;${r};${g};${b}m`
+  let cached = bgCache.get(hex)
+  if (cached === undefined) {
+    if (bgCache.size >= ANSI_CACHE_MAX) bgCache.clear()
+    const { r, g, b } = parseHexRgb(hex)
+    cached = `\x1b[48;2;${r};${g};${b}m`
+    bgCache.set(hex, cached)
+  }
+  return cached
 }
 
 export const BOLD = '\x1b[1m'
@@ -110,15 +122,18 @@ export function buildTheme(palette: Palette): TuiTheme {
     selectList,
   }
 
+  // Guard accent readability across all 20 built-in & custom palettes.
+  const headingFg = hexContrast(palette.accent, palette.canvas) >= 4.5 ? palette.accent : palette.fgDefault
+  const codeFg = hexContrast(palette.accent, palette.canvasSubtle) >= 4.5 ? palette.accent : palette.fgDefault
   const markdown: MarkdownTheme = {
-    heading: text => fg(palette.fgDefault)(bold(text)),
+    heading: text => bold(fg(headingFg)(text)),
     link: text => fg(palette.accent)(text),
     linkUrl: text => fg(palette.fgSubtle)(text),
-    code: text => fg(palette.fgDefault)(bg(palette.canvasSubtle)(text)),
+    code: text => bg(palette.canvasSubtle)(fg(codeFg)(text)),
     codeBlock: text => fg(palette.fgDefault)(bg(palette.canvasSubtle)(text)),
     codeBlockBorder: text => fg(palette.borderDefault)(text),
     quote: text => fg(palette.fgMuted)(text),
-    quoteBorder: text => fg(palette.borderDefault)(text),
+    quoteBorder: text => fg(palette.panelBoxBorder)(text),
     hr: text => fg(palette.borderDefault)(text),
     listBullet: text => fg(palette.accent)(text),
     bold,

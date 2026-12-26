@@ -21,7 +21,7 @@ import { createHash } from 'node:crypto'
 import { mkdirSync, rmSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { tmpdir } from 'node:os'
-import { Container, getPngDimensions } from '@earendil-works/pi-tui'
+import { Container, getPngDimensions, resetCapabilitiesCache, setCapabilities } from '@earendil-works/pi-tui'
 import {
   MAX_IMAGES_PER_MESSAGE,
   __setImageReaderForTest,
@@ -33,6 +33,11 @@ import { TranscriptRenderer } from '../lib/messages.js'
 import { darkTheme, lightTheme } from '../lib/theme/index.js'
 
 const stripAnsi = line => line.replace(/\x1b\[[0-9;]*m/g, '')
+
+// Pin non-graphics capabilities so fallback-text assertions stay deterministic
+// regardless of whether the test runner is launched inside Ghostty/Kitty/iTerm2.
+setCapabilities({ images: null, trueColor: true, hyperlinks: false })
+test.after(() => resetCapabilitiesCache())
 
 function imageBlock(overrides = {}) {
   return {
