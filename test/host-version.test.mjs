@@ -32,8 +32,10 @@ test('parseVersion accepts core, prerelease, and padded input; rejects garbage',
 test('compareVersions orders the host lines the plugin must distinguish', () => {
   const cmp = (a, b) => compareVersions(parseVersion(a), parseVersion(b))
   // the exact version the floor names equals it; neighbours straddle it
-  assert.ok(cmp('0.2.2-rc.1', HOST_FLOOR) === 0)
-  assert.ok(cmp('0.2.2-rc.2', HOST_FLOOR) > 0)
+  assert.ok(cmp('0.4.0-rc.1', HOST_FLOOR) === 0)
+  assert.ok(cmp('0.4.0-rc.2', HOST_FLOOR) > 0)
+  assert.ok(cmp('0.3.0-rc.5', HOST_FLOOR) < 0)
+  assert.ok(cmp('0.2.2-rc.1', HOST_FLOOR) < 0)
   assert.ok(cmp('0.2.1', HOST_FLOOR) < 0)
   assert.ok(cmp('0.1.4', HOST_FLOOR) < 0)
   // the retired alpha line sorts below the rc identifiers
@@ -63,8 +65,11 @@ test('hostSupported judges exactly the peer floor', () => {
   assert.equal(hostSupported('0.2.0'), false)
   assert.equal(hostSupported('0.2.1'), false)
   assert.equal(hostSupported('0.2.1-rc.5'), false)
-  assert.equal(hostSupported('0.2.2-rc.1'), true)
-  assert.equal(hostSupported('0.2.2'), true)
+  assert.equal(hostSupported('0.2.2-rc.1'), false)
+  assert.equal(hostSupported('0.2.2'), false)
+  assert.equal(hostSupported('0.3.0-rc.5'), false)
+  assert.equal(hostSupported('0.4.0-rc.1'), true)
+  assert.equal(hostSupported('0.4.0'), true)
   assert.equal(hostSupported('garbage'), false)
 })
 
@@ -78,8 +83,8 @@ test('checkHostSupport reports an unsupported host with the found version and th
 })
 
 test('checkHostSupport accepts hosts at or above the floor', () => {
-  assert.deepEqual(checkHostSupport(() => '0.2.2-rc.1'), { ok: true, version: '0.2.2-rc.1' })
-  assert.deepEqual(checkHostSupport(() => '0.2.2'), { ok: true, version: '0.2.2' })
+  assert.deepEqual(checkHostSupport(() => '0.4.0-rc.1'), { ok: true, version: '0.4.0-rc.1' })
+  assert.deepEqual(checkHostSupport(() => '0.4.0'), { ok: true, version: '0.4.0' })
 })
 
 test('checkHostSupport fails open when the closure version is unreadable', () => {

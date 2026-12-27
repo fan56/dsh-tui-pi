@@ -25,8 +25,6 @@ import type { SessionEvent } from '@deepseek-ai/dsh-session'
 // `default`.
 declare module '@deepseek-ai/dsh-session/types' {
   interface SessionEventMap {
-    'tool-workflow/agent-start': ToolWorkflowAgentStartData
-    'tool-workflow/agent-end': ToolWorkflowAgentEndData
     'subagent/descriptor': SubagentDescriptorData
     'llm/retry': LlmRetryData
   }
