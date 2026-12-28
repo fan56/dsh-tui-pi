@@ -55,6 +55,17 @@ function taskBadgeText(state: OrchestratorState, isRunning: boolean): {
     : badge.state === 'live'
       ? 'task-live'
       : 'task-plan'
+  if (badge.kind === 'timeline') {
+    const pct = String(Math.round(badge.progress * 100))
+    const extras: string[] = []
+    if (badge.paused > 0) extras.push(`⏸${badge.paused}`)
+    if (badge.blocked > 0) extras.push(`⊘${badge.blocked}`)
+    const base = `🌳 ${t('orc.dock.timeline', { pct, done: String(badge.done), total: String(badge.total) })}`
+    return {
+      text: extras.length > 0 ? `${base} · ${extras.join(' · ')}` : base,
+      segKind,
+    }
+  }
   if (badge.kind === 'tasks') {
     return {
       text: `☑ ${t('orc.dock.tasks', { done: String(badge.done), total: String(badge.total) })}`,

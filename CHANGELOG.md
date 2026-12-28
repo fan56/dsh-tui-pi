@@ -1,5 +1,13 @@
 # Changelog
 
+## 3.8.0 (2026-12-28)
+
+### Added
+- Incremental O(event) folding for `plugin:timeline/{tree,select,import,import-ready,remove,priority}` records in `OrchestratorStateFold` with turn-isolated `timelinePlanTreeId` binding, session-wide tree storage, group status precedence, weighted progress calculation, `closedCard.timeline` normalization, and `timeline_*` tool summaries.
+- Embedded Timeline task trees (segmented `█▓▒░` progress bar, `% (done/total)`, paused/blocked counters, tree connectors, status glyphs, `[id]`, `[P0–P3]`, `[status]` tags, and active/paused/blocked notes) rendered inside both Planner and Executor `OrchestratorPhaseCardComponent` cards with CJK-safe `clipToWidth` before ANSI styling; falls back to Todo checklists when no Timeline is active.
+- Timeline progress badge in `OrchestratorDock` and hierarchical Timeline task tree in `OrchestratorInspector`'s Plan tab.
+- Matching `orc.dock.timeline`, `orc.card.timelineTitle`, `orc.card.timelinePaused`, and `orc.card.timelineBlocked` entries across all 4 locales (`en`, `zh-CN`, `ja`, `ko`).
+
 ## 3.6.0 (2026-12-26)
 
 ### Added
