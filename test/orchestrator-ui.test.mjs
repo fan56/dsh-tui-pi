@@ -668,3 +668,76 @@ test('planner todo_write updates planner phase card without polluting sessionTod
   assert.match(r1Text, /# Ship Feature/)
   assert.ok(reviewOpen.openedCard)
 })
+
+test('Timeline UI: Planner & Executor cards, CJK width safety, Dock badge, and Inspector Plan tab', () => {
+  const fold = new OrchestratorStateFold()
+  const open = fold.apply(makeRoleEvent(1, 10, 'planner', 'user', null, { provider: 'zai', model: 'glm-5.4', reasoningEffort: 'max' }))
+  fold.apply({
+    seq: 2,
+    time: 15,
+    type: 'plugin:timeline/tree',
+    data: {
+      tree: {
+        id: 'tl-ui',
+        title: '支持时间线任务树替代 Todo',
+        tasks: [
+          { id: 'g1', parent: null, title: '核心改造', status: 'active', done: [0, 1], timeShare: 1, priority: 'P0' },
+          { id: 't1', parent: 'g1', title: '折叠状态机与事件投影', status: 'done', done: [1, 1], timeShare: 1, priority: 'P0' },
+          { id: 't2', parent: 'g1', title: '卡片内嵌树状进度条', status: 'active', done: [1, 2], timeShare: 1, priority: 'P0', note: '遵循 CJK 裁剪铁律' },
+        ],
+      },
+    },
+  })
+
+  // Planner card renders embedded Timeline tree and respects narrow CJK width
+  const plannerCard = open.openedCard
+  assert.ok(plannerCard)
+  for (const w of [100, 60, 42]) {
+    const lines = new OrchestratorPhaseCardComponent(plannerCard, () => darkTheme).render(w)
+    for (const line of lines) {
+      assert.ok(visibleWidth(stripAnsi(line)) <= w, `planner width ${w} overflowed: ${stripAnsi(line)}`)
+    }
+  }
+  const plannerText = new OrchestratorPhaseCardComponent(plannerCard, () => darkTheme).render(96).map(stripAnsi).join('\n')
+  assert.match(plannerText, /🌳/)
+  assert.match(plannerText, /支持时间线任务树替代 Todo/)
+  assert.match(plannerText, /75% \(1\/2\)/)
+  assert.match(plannerText, /\[t1\]/)
+  assert.match(plannerText, /\[t2\]/)
+  assert.match(plannerText, /\[P0\]/)
+  assert.match(plannerText, /遵循 CJK 裁剪铁律/)
+
+  // Handoff to Executor card inherits Timeline tree instead of legacy Todo
+  const handoff = fold.apply({
+    seq: 3,
+    time: 20,
+    type: ORCHESTRATOR_ROLE_RECORD,
+    ignorable: true,
+    data: {
+      role: 'executor',
+      reason: 'handoff',
+      plan: '# Plan\n## Steps\n1. Legacy todo step',
+      notes: null,
+      reviewRound: 1,
+      prev: 'planner',
+      selection: { provider: 'zai', model: 'glm-5.3', reasoningEffort: 'high' },
+    },
+  })
+  const execText = new OrchestratorPhaseCardComponent(handoff.openedCard, () => lightTheme).render(96).map(stripAnsi).join('\n')
+  assert.match(execText, /支持时间线任务树替代 Todo/)
+  assert.match(execText, /75% \(1\/2\)/)
+  assert.match(execText, /\[t2\]/)
+  assert.doesNotMatch(execText, /Legacy todo step/)
+
+  // Dock shows Timeline progress badge and clips cleanly
+  const dockPlain = formatOrchestratorDockPlain(fold.getState(), true, 120)
+  assert.match(dockPlain, /Timeline 75% \(1\/2\)/)
+
+  // Inspector Plan tab renders hierarchical Timeline tree
+  const inspectorDoc = buildInspectorTabContainer('plan', fold.getState(), darkTheme)
+  const inspectorText = inspectorDoc.render(96).map(stripAnsi).join('\n')
+  assert.match(inspectorText, /支持时间线任务树替代 Todo/)
+  assert.match(inspectorText, /\[t1\]/)
+  assert.match(inspectorText, /\[t2\]/)
+  assert.match(inspectorText, /遵循 CJK 裁剪铁律/)
+})

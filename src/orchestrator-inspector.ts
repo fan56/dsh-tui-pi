@@ -127,7 +127,71 @@ export function buildInspectorTabContainer(
       doc.addChild(new Spacer(1))
     }
 
-    if (state.sessionTodos.length > 0) {
+    if (state.timeline !== null && state.timeline.tasks.length > 0) {
+      const tl = state.timeline
+      const pct = Math.round(tl.progress * 100)
+      const extras: string[] = []
+      if (tl.paused > 0) extras.push(`⏸${tl.paused}`)
+      if (tl.blocked > 0) extras.push(`⊘${tl.blocked}`)
+      const extraSuffix = extras.length > 0 ? ` · ${extras.join(' · ')}` : ''
+      doc.addChild(new Text(
+        BOLD + ansiFg(p.accent)
+        + `🌳 ${t('orc.card.timelineTitle', { title: tl.title })} · ${pct}% (${tl.done}/${tl.total})${extraSuffix}`
+        + RESET,
+        1, 0,
+      ))
+      const openDepths: boolean[] = []
+      for (let i = 0; i < tl.tasks.length; i++) {
+        const task = tl.tasks[i]!
+        const d = task.depth
+        let hasNext = false
+        for (let j = i + 1; j < tl.tasks.length; j++) {
+          const next = tl.tasks[j]!
+          if (next.depth < d) break
+          if (next.depth === d) {
+            hasNext = true
+            break
+          }
+        }
+        let ancestor = ''
+        for (let level = 0; level < d; level++) {
+          ancestor += openDepths[level] ? '│  ' : '   '
+        }
+        const branch = `${ancestor}${hasNext ? '├─ ' : '└─ '}`
+        const notePad = `${ancestor}${hasNext ? '│  ' : '   '}   `
+        openDepths[d] = hasNext
+        openDepths.length = d + 1
+        const glyph = task.status === 'done'
+          ? '✓'
+          : task.status === 'active'
+            ? '●'
+            : task.status === 'paused'
+              ? '⏸'
+              : task.status === 'blocked'
+                ? '⊘'
+                : '○'
+        const color = task.status === 'done'
+          ? p.success
+          : task.status === 'active'
+            ? p.accent
+            : (task.status === 'paused' || task.status === 'blocked')
+              ? p.attention
+              : p.fgMuted
+        const idTag = task.isGroup ? '' : `[${task.id}] `
+        const prioTag = task.priority !== undefined ? ` [${task.priority}]` : ''
+        doc.addChild(new Text(
+          `${ansiFg(p.fgSubtle)}${branch}${RESET}${ansiFg(color)}${glyph}${RESET} ${ansiFg(p.fgSubtle)}${idTag}${RESET}${ansiFg(color)}${task.title}${prioTag} (${Math.round(task.progress * 100)}%)${RESET}`,
+          1, 0,
+        ))
+        if (
+          !task.isGroup
+          && (task.status === 'active' || task.status === 'paused' || task.status === 'blocked')
+          && task.note !== undefined
+        ) {
+          doc.addChild(new Text(`${ansiFg(p.fgSubtle)}${notePad}└ ${task.note}${RESET}`, 1, 0))
+        }
+      }
+    } else if (state.sessionTodos.length > 0) {
       const done = state.sessionTodos.filter(it => it.status === 'completed').length
       doc.addChild(new Text(
         BOLD + ansiFg(p.fgDefault) + `${t('orc.card.todoTitle')} (${done}/${state.sessionTodos.length})` + RESET,

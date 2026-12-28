@@ -88,6 +88,54 @@ export interface PhaseReply {
   readonly text: string
 }
 
+export type TimelineTaskStatus = 'pending' | 'active' | 'paused' | 'blocked' | 'done' | 'retired'
+export type TimelinePriority = 'P0' | 'P1' | 'P2' | 'P3'
+
+export interface PhaseTimelineTask {
+  readonly id: string
+  readonly title: string
+  readonly status: TimelineTaskStatus
+  readonly progress: number
+  readonly depth: number
+  readonly isGroup: boolean
+  readonly note?: string
+  readonly priority?: TimelinePriority
+}
+
+export interface PhaseTimelineSnapshot {
+  readonly treeId: string
+  readonly title: string
+  readonly progress: number
+  readonly done: number
+  readonly total: number
+  readonly active: number
+  readonly paused: number
+  readonly blocked: number
+  readonly tasks: readonly PhaseTimelineTask[]
+}
+
+interface TimelineTreeTaskSummary {
+  readonly id: string
+  readonly parent: string | null
+  readonly title: string
+  readonly status: TimelineTaskStatus
+  readonly done: readonly [number, number]
+  readonly timeShare: number
+  readonly priority: TimelinePriority | null
+  readonly note: string
+}
+
+interface TimelineTreeSummary {
+  readonly id: string
+  readonly title: string
+  readonly tasks: readonly TimelineTreeTaskSummary[]
+}
+
+const TIMELINE_STATUSES: ReadonlySet<string> = new Set<TimelineTaskStatus>([
+  'pending', 'active', 'paused', 'blocked', 'done', 'retired',
+])
+const TIMELINE_PRIORITIES: ReadonlySet<string> = new Set<TimelinePriority>(['P0', 'P1', 'P2', 'P3'])
+
 export interface PhaseCardSnapshot {
   readonly openSeq: number
   readonly role: OrchestratorRole
@@ -95,6 +143,7 @@ export interface PhaseCardSnapshot {
   readonly latestTool: PhaseToolCall | null
   readonly asks: readonly PhaseAskBatch[]
   readonly todos: readonly PhaseTodoItem[]
+  readonly timeline?: PhaseTimelineSnapshot | null
   readonly replies: readonly PhaseReply[]
 }
 
@@ -198,6 +247,9 @@ export interface OrchestratorState {
   readonly phase: RoleActivity
   readonly sessionActivity: RoleActivity
   readonly sessionTodos: readonly PhaseTodoItem[]
+  readonly timelinePlanTreeId: string | null
+  readonly timelineActiveTreeId: string | null
+  readonly timeline: PhaseTimelineSnapshot | null
   readonly activeCard: PhaseCardSnapshot | null
   readonly history: readonly RoleTransition[]
   readonly cards: readonly OrchestratorCardEntry[]
@@ -211,6 +263,15 @@ export interface OrchestratorApplyResult {
 }
 
 export type DockTaskBadge =
+  | {
+      kind: 'timeline'
+      state: 'done' | 'live' | 'plan'
+      progress: number
+      done: number
+      total: number
+      paused: number
+      blocked: number
+    }
   | { kind: 'tasks'; state: 'done' | 'live' | 'plan'; done: number; total: number }
   | { kind: 'plan'; state: 'done' | 'live' | 'plan'; phase: 'done' | 'reviewing' | 'ready' | 'planning' | 'pending' }
 
@@ -378,6 +439,8 @@ export function normalizePhaseCard(raw: unknown): PhaseCardSnapshot | undefined 
     if (replies.length > PHASE_REPLIES_CAP) replies.splice(0, replies.length - PHASE_REPLIES_CAP)
   }
 
+  const timeline = normalizeTimelineSnapshot(raw.timeline)
+
   return {
     openSeq: raw.openSeq,
     role: raw.role,
@@ -385,7 +448,201 @@ export function normalizePhaseCard(raw: unknown): PhaseCardSnapshot | undefined 
     latestTool,
     asks,
     todos,
+    ...(timeline !== undefined ? { timeline } : {}),
     replies,
+  }
+}
+
+function normalizeTimelineSnapshot(raw: unknown): PhaseTimelineSnapshot | undefined {
+  if (!isRecord(raw) || typeof raw.treeId !== 'string' || typeof raw.title !== 'string') return undefined
+  if (!Array.isArray(raw.tasks)) return undefined
+  const tasks: PhaseTimelineTask[] = []
+  for (const item of raw.tasks) {
+    if (!isRecord(item) || typeof item.id !== 'string' || typeof item.title !== 'string') continue
+    const status = typeof item.status === 'string' && TIMELINE_STATUSES.has(item.status)
+      ? item.status as TimelineTaskStatus
+      : 'pending'
+    const progress = typeof item.progress === 'number' && Number.isFinite(item.progress)
+      ? Math.max(0, Math.min(1, item.progress))
+      : 0
+    const depth = typeof item.depth === 'number' && Number.isInteger(item.depth) && item.depth >= 0
+      ? item.depth
+      : 0
+    const prio = typeof item.priority === 'string' && TIMELINE_PRIORITIES.has(item.priority)
+      ? item.priority as TimelinePriority
+      : undefined
+    const note = typeof item.note === 'string' && item.note.trim() !== '' ? item.note.trim() : undefined
+    tasks.push({
+      id: item.id,
+      title: item.title,
+      status,
+      progress,
+      depth,
+      isGroup: item.isGroup === true,
+      ...(note !== undefined ? { note } : {}),
+      ...(prio !== undefined ? { priority: prio } : {}),
+    })
+  }
+  const countsObj = isRecord(raw.counts) ? raw.counts : undefined
+  const done = typeof raw.done === 'number' && Number.isFinite(raw.done)
+    ? raw.done
+    : (typeof countsObj?.done === 'number' ? countsObj.done : 0)
+  const total = typeof raw.total === 'number' && Number.isFinite(raw.total)
+    ? raw.total
+    : (typeof countsObj?.total === 'number' ? countsObj.total : 0)
+  const active = typeof raw.active === 'number' && Number.isFinite(raw.active)
+    ? raw.active
+    : (typeof countsObj?.active === 'number' ? countsObj.active : 0)
+  const paused = typeof raw.paused === 'number' && Number.isFinite(raw.paused)
+    ? raw.paused
+    : (typeof countsObj?.paused === 'number' ? countsObj.paused : 0)
+  const blocked = typeof raw.blocked === 'number' && Number.isFinite(raw.blocked)
+    ? raw.blocked
+    : (typeof countsObj?.blocked === 'number' ? countsObj.blocked : 0)
+  const progress = typeof raw.progress === 'number' && Number.isFinite(raw.progress)
+    ? Math.max(0, Math.min(1, raw.progress))
+    : 0
+  return {
+    treeId: raw.treeId,
+    title: raw.title,
+    progress,
+    done,
+    total,
+    active,
+    paused,
+    blocked,
+    tasks,
+  }
+}
+
+function parseTimelineTreeSummary(raw: unknown): TimelineTreeSummary | undefined {
+  if (!isRecord(raw) || typeof raw.id !== 'string' || raw.id === '' || typeof raw.title !== 'string') return undefined
+  const tasks: TimelineTreeTaskSummary[] = []
+  const seen = new Set<string>()
+  for (const item of Array.isArray(raw.tasks) ? raw.tasks : []) {
+    if (!isRecord(item) || typeof item.id !== 'string' || typeof item.title !== 'string' || seen.has(item.id)) continue
+    seen.add(item.id)
+    const status = typeof item.status === 'string' && TIMELINE_STATUSES.has(item.status)
+      ? item.status as TimelineTaskStatus
+      : 'pending'
+    const doneRaw = Array.isArray(item.done) && item.done.length === 2
+      ? item.done
+      : [status === 'done' ? 1 : 0, 1]
+    const total = Math.max(1, Number(doneRaw[1]) || 1)
+    const completed = Math.max(0, Math.min(total, Number(doneRaw[0]) || 0))
+    const prio = typeof item.priority === 'string' && TIMELINE_PRIORITIES.has(item.priority)
+      ? item.priority as TimelinePriority
+      : null
+    tasks.push({
+      id: item.id,
+      parent: typeof item.parent === 'string' && item.parent !== '' ? item.parent : null,
+      title: item.title,
+      status,
+      done: [completed, total],
+      timeShare: typeof item.timeShare === 'number' && item.timeShare > 0 ? item.timeShare : 1,
+      priority: prio,
+      note: typeof item.note === 'string' ? item.note : '',
+    })
+  }
+  return { id: raw.id, title: raw.title, tasks }
+}
+
+export function measureTimelineTree(tree: TimelineTreeSummary): PhaseTimelineSnapshot {
+  const activeNodes = tree.tasks.filter(t => t.status !== 'retired')
+  const byId = new Map(activeNodes.map(t => [t.id, t]))
+  const children = new Map<string | null, TimelineTreeTaskSummary[]>()
+  for (const t of activeNodes) {
+    const p = t.parent !== null && byId.has(t.parent) ? t.parent : null
+    const list = children.get(p)
+    if (list === undefined) children.set(p, [t])
+    else list.push(t)
+  }
+  const prioCache = new Map<string, TimelinePriority | null>()
+  const prioOf = (t: TimelineTreeTaskSummary, seen = new Set<string>()): TimelinePriority | null => {
+    if (prioCache.has(t.id)) return prioCache.get(t.id)!
+    if (seen.has(t.id)) return t.priority
+    seen.add(t.id)
+    const p = t.parent !== null ? byId.get(t.parent) : undefined
+    const v = t.priority ?? (p !== undefined ? prioOf(p, seen) : null)
+    prioCache.set(t.id, v)
+    return v
+  }
+  const measured = new Map<string | null, { progress: number; status: TimelineTaskStatus }>()
+  const counts = { done: 0, active: 0, paused: 0, blocked: 0, total: 0 }
+  const visit = (id: string | null): { progress: number; status: TimelineTaskStatus } => {
+    const rows = children.get(id)
+    if (rows === undefined || rows.length === 0) {
+      if (id === null) return { progress: 0, status: 'pending' }
+      const leaf = byId.get(id)!
+      return { progress: leaf.status === 'done' ? 1 : leaf.done[0] / leaf.done[1], status: leaf.status }
+    }
+    const vals = rows.map(r => {
+      const value = visit(r.id)
+      measured.set(r.id, value)
+      return { task: r, value }
+    })
+    const largest = Math.max(...vals.map(v => v.task.timeShare))
+    const totalW = vals.reduce((s, v) => s + v.task.timeShare / largest, 0)
+    const sts = vals.map(v => v.value.status)
+    const status: TimelineTaskStatus = sts.every(s => s === 'done')
+      ? 'done'
+      : sts.includes('active')
+        ? 'active'
+        : sts.includes('blocked')
+          ? 'blocked'
+          : sts.includes('paused')
+            ? 'paused'
+            : 'pending'
+    const weighted = totalW > 0
+      ? vals.reduce((s, v) => s + (v.task.timeShare / largest) * v.value.progress, 0) / totalW
+      : 0
+    const res = { progress: status === 'done' ? 1 : Math.min(0.9999, Math.max(0, weighted)), status }
+    measured.set(id, res)
+    return res
+  }
+  const root = visit(null)
+  const flattened: PhaseTimelineTask[] = []
+  const emit = (parentKey: string | null, depth: number): void => {
+    for (const t of children.get(parentKey) ?? []) {
+      const kids = children.get(t.id)
+      const isGroup = kids !== undefined && kids.length > 0
+      const m = measured.get(t.id) ?? {
+        progress: t.status === 'done' ? 1 : t.done[0] / t.done[1],
+        status: t.status,
+      }
+      if (!isGroup) {
+        counts.total += 1
+        if (m.status === 'done') counts.done += 1
+        else if (m.status === 'active') counts.active += 1
+        else if (m.status === 'paused') counts.paused += 1
+        else if (m.status === 'blocked') counts.blocked += 1
+      }
+      const prio = prioOf(t)
+      const note = t.note.trim()
+      flattened.push({
+        id: t.id,
+        title: t.title,
+        status: m.status,
+        progress: m.progress,
+        depth,
+        isGroup,
+        ...(note !== '' ? { note } : {}),
+        ...(prio !== null ? { priority: prio } : {}),
+      })
+      if (isGroup) emit(t.id, depth + 1)
+    }
+  }
+  emit(null, 0)
+  return {
+    treeId: tree.id,
+    title: tree.title,
+    progress: root.progress,
+    done: counts.done,
+    total: counts.total,
+    active: counts.active,
+    paused: counts.paused,
+    blocked: counts.blocked,
+    tasks: flattened,
   }
 }
 
@@ -527,6 +784,22 @@ export function summarizeToolCall(name: string, argsRaw: string): string {
     const label = typeof active?.content === 'string' ? active.content : ''
     return capSingleLine(`${obj.todos.length} todos${label === '' ? '' : ` · ${label}`}`)
   }
+  if (name === 'timeline_tree') {
+    const action = str('action') ?? str('op') ?? 'tree'
+    const title = str('title') ?? str('treeId') ?? ''
+    return capSingleLine(title === '' ? action : `${action}: ${title}`)
+  }
+  if (name === 'timeline_tasks') {
+    const count = Array.isArray(obj.updates) ? obj.updates.length : Array.isArray(obj.tasks) ? obj.tasks.length : 0
+    const status = str('status')
+    const id = str('id') ?? str('taskId')
+    if (id !== undefined) return capSingleLine(status !== undefined ? `${id} → ${status}` : id)
+    return capSingleLine(count > 0 ? `${count} tasks` : 'update tasks')
+  }
+  if (name === 'timeline_pull' || name === 'timeline_read' || name === 'timeline_reply') {
+    const target = str('treeId') ?? str('title') ?? str('summary') ?? str('text')
+    return capSingleLine(target ?? name)
+  }
   if (name === 'orchestrator_handoff') {
     const plan = str('plan') ?? ''
     const heading = plan.split('\n').find(line => /^#\s+\S/.test(line)) ?? plan
@@ -548,6 +821,18 @@ export function summarizeToolCall(name: string, argsRaw: string): string {
 
 /** Derive the dock's task/plan progress badge from folded state. */
 export function dockTaskBadgeOf(state: OrchestratorState, isRunning: boolean): DockTaskBadge {
+  if (state.timeline !== null && state.timeline.total > 0) {
+    const { progress, done, total, paused, blocked } = state.timeline
+    return {
+      kind: 'timeline',
+      state: done === total ? 'done' : isRunning ? 'live' : 'plan',
+      progress,
+      done,
+      total,
+      paused,
+      blocked,
+    }
+  }
   if (state.sessionTodos.length > 0) {
     const done = state.sessionTodos.filter(item => item.status === 'completed').length
     const total = state.sessionTodos.length
@@ -733,6 +1018,9 @@ function createInitialState(): OrchestratorState {
     phase: emptyRoleActivity(),
     sessionActivity: emptyRoleActivity(),
     sessionTodos: [],
+    timelinePlanTreeId: null,
+    timelineActiveTreeId: null,
+    timeline: null,
     activeCard: null,
     history: [],
     cards: [],
@@ -748,6 +1036,8 @@ export class OrchestratorStateFold {
   private bashCallIds: string[] = []
   private cards: OrchestratorCardEntry[] = []
   private openPhase: OrchestratorPhaseCardEntry | undefined
+  private timelineTrees: Map<string, TimelineTreeSummary> = new Map()
+  private timelinePreparedImport: { callId: string; tree: TimelineTreeSummary } | null = null
   /** Set when an `assistant/message` was absorbed by an active phase card. */
   private mutedLastAssistant = false
 
@@ -756,6 +1046,8 @@ export class OrchestratorStateFold {
     this.bashCallIds = []
     this.cards = []
     this.openPhase = undefined
+    this.timelineTrees.clear()
+    this.timelinePreparedImport = null
     this.mutedLastAssistant = false
   }
 
@@ -811,6 +1103,10 @@ export class OrchestratorStateFold {
       return this.applyPhaseSeal(event, phaseSeal, updatedCards)
     }
 
+    if ((event.type as string).startsWith('plugin:timeline/')) {
+      return this.applyTimelineRecord(event, updatedCards)
+    }
+
     if ((event.type as string) === 'todo/write') {
       if (this.state.role === null) return { updatedCards, changed: false }
       const nextTodos = parseTodoItems((event.data as { todos?: unknown } | undefined)?.todos)
@@ -845,9 +1141,15 @@ export class OrchestratorStateFold {
       case 'step/start': {
         if (this.state.role === null) return { updatedCards, changed: false }
         const sessionSteps = this.state.sessionSteps + 1
+        const skipSyntheticTodo = this.state.timelinePlanTreeId !== null
         if (this.state.role !== 'executor') {
           const activeCard = this.state.activeCard !== null
-            ? { ...this.state.activeCard, todos: activateFirstPendingTodo(this.state.activeCard.todos) }
+            ? {
+                ...this.state.activeCard,
+                todos: skipSyntheticTodo
+                  ? [...this.state.activeCard.todos]
+                  : activateFirstPendingTodo(this.state.activeCard.todos),
+              }
             : null
           this.state = { ...this.state, sessionSteps, activeCard }
           if (this.openPhase !== undefined && activeCard !== null) {
@@ -856,9 +1158,16 @@ export class OrchestratorStateFold {
           }
           return { updatedCards, changed: true }
         }
-        const sessionTodos = activateFirstPendingTodo(this.state.sessionTodos)
+        const sessionTodos = skipSyntheticTodo
+          ? [...this.state.sessionTodos]
+          : activateFirstPendingTodo(this.state.sessionTodos)
         const activeCard = this.state.activeCard !== null
-          ? { ...this.state.activeCard, todos: activateFirstPendingTodo(this.state.activeCard.todos) }
+          ? {
+              ...this.state.activeCard,
+              todos: skipSyntheticTodo
+                ? [...this.state.activeCard.todos]
+                : activateFirstPendingTodo(this.state.activeCard.todos),
+            }
           : null
         this.bashCallIds = []
         this.state = {
@@ -1112,6 +1421,10 @@ export class OrchestratorStateFold {
       }
     }
 
+    const timelinePlanTreeId = resetActivity ? null : this.state.timelinePlanTreeId
+    const boundTree = timelinePlanTreeId !== null ? this.timelineTrees.get(timelinePlanTreeId) : undefined
+    const timeline = boundTree !== undefined ? measureTimelineTree(boundTree) : null
+
     const activeCard: PhaseCardSnapshot | null = record.role === null || record.reason === 'done'
       ? null
       : {
@@ -1121,6 +1434,7 @@ export class OrchestratorStateFold {
           latestTool: null,
           asks: [],
           todos: record.role === 'executor' ? planTodosOf(record.plan) : [],
+          ...(timeline !== null ? { timeline } : {}),
           replies: [],
         }
 
@@ -1212,6 +1526,9 @@ export class OrchestratorStateFold {
       phase: emptyRoleActivity(),
       sessionActivity: this.state.sessionActivity,
       sessionTodos,
+      timelinePlanTreeId,
+      timelineActiveTreeId: this.state.timelineActiveTreeId,
+      timeline,
       activeCard,
       history,
       cards: this.cards,
@@ -1253,6 +1570,103 @@ export class OrchestratorStateFold {
     }
     if (this.state.activeCard !== null && this.state.activeCard.openSeq === seal.openSeq) {
       this.state = { ...this.state, activeCard: null }
+    }
+    return { updatedCards, changed: true }
+  }
+
+  private applyTimelineRecord(
+    event: SessionEvent,
+    updatedCards: OrchestratorCardEntry[],
+  ): OrchestratorApplyResult {
+    const rawData: unknown = event.data
+    const data = isRecord(rawData) ? rawData : undefined
+    if (data === undefined) return { updatedCards, changed: false }
+    const type = event.type as string
+    let touchedTreeId: string | null = null
+    let timelineActiveTreeId = this.state.timelineActiveTreeId
+    let timelinePlanTreeId = this.state.timelinePlanTreeId
+
+    if (type === 'plugin:timeline/tree') {
+      const tree = parseTimelineTreeSummary(data.tree)
+      if (tree === undefined) return { updatedCards, changed: false }
+      this.timelineTrees.set(tree.id, tree)
+      timelineActiveTreeId = tree.id
+      touchedTreeId = tree.id
+    } else if (type === 'plugin:timeline/select') {
+      const id = typeof data.treeId === 'string' ? data.treeId.trim() : ''
+      if (id === '' || !this.timelineTrees.has(id)) return { updatedCards, changed: false }
+      timelineActiveTreeId = id
+      touchedTreeId = id
+    } else if (type === 'plugin:timeline/import') {
+      const tree = parseTimelineTreeSummary(data.tree)
+      const callId = typeof data.callId === 'string' ? data.callId : ''
+      if (tree === undefined) return { updatedCards, changed: false }
+      if (data.prepared === true && callId !== '') {
+        this.timelinePreparedImport = { callId, tree }
+        return { updatedCards, changed: false }
+      }
+      if (!this.timelineTrees.has(tree.id)) this.timelineTrees.set(tree.id, tree)
+      timelineActiveTreeId = tree.id
+      touchedTreeId = tree.id
+    } else if (type === 'plugin:timeline/import-ready') {
+      const callId = typeof data.callId === 'string' ? data.callId : ''
+      if (this.timelinePreparedImport === null || this.timelinePreparedImport.callId !== callId) {
+        return { updatedCards, changed: false }
+      }
+      const tree = this.timelinePreparedImport.tree
+      this.timelinePreparedImport = null
+      if (!this.timelineTrees.has(tree.id)) this.timelineTrees.set(tree.id, tree)
+      timelineActiveTreeId = tree.id
+      touchedTreeId = tree.id
+    } else if (type === 'plugin:timeline/remove') {
+      const id = typeof data.treeId === 'string' ? data.treeId.trim() : ''
+      if (!this.timelineTrees.delete(id)) return { updatedCards, changed: false }
+      if (timelineActiveTreeId === id) {
+        const keys = [...this.timelineTrees.keys()]
+        timelineActiveTreeId = keys.at(-1) ?? null
+      }
+      if (timelinePlanTreeId === id) {
+        timelinePlanTreeId = null
+      }
+    } else if (type === 'plugin:timeline/priority') {
+      const treeId = typeof data.treeId === 'string' ? data.treeId.trim() : ''
+      const taskId = typeof data.taskId === 'string' ? data.taskId.trim() : ''
+      const tree = this.timelineTrees.get(treeId)
+      if (tree === undefined || taskId === '') return { updatedCards, changed: false }
+      const prio = typeof data.priority === 'string' && TIMELINE_PRIORITIES.has(data.priority)
+        ? data.priority as TimelinePriority
+        : null
+      let found = false
+      const tasks = tree.tasks.map(t => {
+        if (t.id !== taskId) return t
+        found = true
+        return { ...t, priority: prio }
+      })
+      if (!found) return { updatedCards, changed: false }
+      this.timelineTrees.set(treeId, { ...tree, tasks })
+    } else {
+      return { updatedCards, changed: false }
+    }
+
+    if (this.state.role !== null && touchedTreeId !== null) {
+      timelinePlanTreeId = touchedTreeId
+    }
+    const boundTree = timelinePlanTreeId !== null ? this.timelineTrees.get(timelinePlanTreeId) : undefined
+    const timeline = boundTree !== undefined ? measureTimelineTree(boundTree) : null
+    let activeCard = this.state.activeCard
+    if (activeCard !== null) {
+      activeCard = { ...activeCard, timeline }
+    }
+    this.state = {
+      ...this.state,
+      timelinePlanTreeId,
+      timelineActiveTreeId,
+      timeline,
+      activeCard,
+    }
+    if (this.openPhase !== undefined && activeCard !== null) {
+      this.openPhase.card = activeCard
+      updatedCards.push(this.openPhase)
     }
     return { updatedCards, changed: true }
   }

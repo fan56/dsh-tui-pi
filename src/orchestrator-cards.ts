@@ -23,8 +23,11 @@ import {
   stripMarkdownLine,
   type OrchestratorFinalCardEntry,
   type OrchestratorPhaseCardEntry,
+  type PhaseTimelineSnapshot,
+  type PhaseTimelineTask,
   type RoleActivity,
   type RoleSelection,
+  type TimelineTaskStatus,
 } from './orchestrator-state.ts'
 import { clipToWidth, visibleWidth } from './text.ts'
 import { ansiFg, BOLD, RESET, type TuiTheme } from './theme/index.ts'
@@ -82,6 +85,165 @@ export function formatCardMetricsParts(
   })
   parts.push({ text: t('orc.card.thinkBlocks', { count: String(phase.reasoningBlocks) }) })
   return parts
+}
+
+function timelineStatusGlyph(status: TimelineTaskStatus): string {
+  switch (status) {
+    case 'done': return '✓'
+    case 'active': return '●'
+    case 'paused': return '⏸'
+    case 'blocked': return '⊘'
+    case 'retired': return '−'
+    default: return '○'
+  }
+}
+
+function timelineStatusTag(status: TimelineTaskStatus): string {
+  switch (status) {
+    case 'done': return t('orc.card.todoDone')
+    case 'active': return t('orc.card.todoLive')
+    case 'paused': return t('orc.card.timelinePaused')
+    case 'blocked': return t('orc.card.timelineBlocked')
+    default: return t('orc.card.todoPending')
+  }
+}
+
+function timelineStatusColor(status: TimelineTaskStatus, p: TuiTheme['palette'], isExecutor: boolean): string {
+  switch (status) {
+    case 'done': return p.success
+    case 'active': return isExecutor ? p.attention : p.accent
+    case 'paused':
+    case 'blocked': return p.attention
+    default: return p.fgSubtle
+  }
+}
+
+function computeTimelinePrefixes(tasks: readonly PhaseTimelineTask[]): Array<{ branch: string; notePad: string }> {
+  const result: Array<{ branch: string; notePad: string }> = []
+  const openDepths: boolean[] = []
+  for (let i = 0; i < tasks.length; i++) {
+    const task = tasks[i]!
+    const d = task.depth
+    let hasNext = false
+    for (let j = i + 1; j < tasks.length; j++) {
+      const next = tasks[j]!
+      if (next.depth < d) break
+      if (next.depth === d) {
+        hasNext = true
+        break
+      }
+    }
+    let ancestor = ''
+    for (let level = 0; level < d; level++) {
+      ancestor += openDepths[level] ? '│  ' : '   '
+    }
+    const branch = `${ancestor}${hasNext ? '├─ ' : '└─ '}`
+    const notePad = `${ancestor}${hasNext ? '│  ' : '   '}   `
+    openDepths[d] = hasNext
+    openDepths.length = d + 1
+    result.push({ branch, notePad })
+  }
+  return result
+}
+
+export function renderTimelineSectionLines(
+  tl: PhaseTimelineSnapshot,
+  innerWidth: number,
+  barColor: string,
+  isExecutor: boolean,
+  theme: TuiTheme,
+): string[] {
+  const p = theme.palette
+  const out: string[] = []
+  const pct = Math.round(tl.progress * 100)
+  const extras: string[] = []
+  if (tl.paused > 0) extras.push(`⏸${tl.paused}`)
+  if (tl.blocked > 0) extras.push(`⊘${tl.blocked}`)
+  const statsPlain = `${pct}% (${tl.done}/${tl.total})${extras.length > 0 ? ` · ${extras.join(' · ')}` : ''}`
+  const titlePlain = `🌳 ${t('orc.card.timelineTitle', { title: tl.title.replace(/\s+/g, ' ').trim() })}`
+  const barWidth = 10
+  const leafTotal = Math.max(1, tl.total)
+  const segDone = Math.round((tl.done / leafTotal) * barWidth)
+  const segActive = tl.active > 0 ? Math.max(1, Math.round((tl.active / leafTotal) * barWidth)) : 0
+  const segPaused = (tl.paused + tl.blocked) > 0
+    ? Math.max(1, Math.round(((tl.paused + tl.blocked) / leafTotal) * barWidth))
+    : 0
+  const segPending = Math.max(0, barWidth - segDone - segActive - segPaused)
+  const barPlain = `${'█'.repeat(segDone)}${'▓'.repeat(segActive)}${'▒'.repeat(segPaused)}${'░'.repeat(segPending)}`
+  const rightPlain = `${barPlain} ${statsPlain}`
+  const titleW = visibleWidth(titlePlain)
+  const rightW = visibleWidth(rightPlain)
+  const headerAccent = isExecutor ? p.success : p.accent
+
+  if (titleW + 2 + rightW <= innerWidth) {
+    const pad = ' '.repeat(innerWidth - titleW - rightW)
+    const barStyled = `${ansiFg(p.success)}${'█'.repeat(segDone)}${RESET}`
+      + `${ansiFg(p.accent)}${'▓'.repeat(segActive)}${RESET}`
+      + `${ansiFg(p.attention)}${'▒'.repeat(segPaused)}${RESET}`
+      + `${ansiFg(p.fgSubtle)}${'░'.repeat(segPending)}${RESET}`
+    out.push(wrapBarLine(
+      `${BOLD}${ansiFg(headerAccent)}${titlePlain}${RESET}${pad}${barStyled} ${ansiFg(p.fgSubtle)}${statsPlain}${RESET}`,
+      barColor,
+    ))
+  } else {
+    const clipped = clipToWidth(`${titlePlain} · ${statsPlain}`, innerWidth)
+    out.push(wrapBarLine(`${BOLD}${ansiFg(headerAccent)}${clipped}${RESET}`, barColor))
+  }
+
+  const prefixes = computeTimelinePrefixes(tl.tasks)
+  for (let i = 0; i < tl.tasks.length; i++) {
+    const task = tl.tasks[i]!
+    const { branch, notePad } = prefixes[i]!
+    const glyph = timelineStatusGlyph(task.status)
+    const glyphColor = timelineStatusColor(task.status, p, isExecutor)
+    const idPlain = task.isGroup ? '' : `[${task.id}] `
+    const prioPlain = task.priority !== undefined ? ` [${task.priority}]` : ''
+    const tagPlain = ` [${timelineStatusTag(task.status)}]`
+    const leadPlain = `${branch}${glyph} ${idPlain}`
+    const tailPlain = `${prioPlain}${tagPlain}`
+    const leadW = visibleWidth(leadPlain)
+    const tailW = visibleWidth(tailPlain)
+    const cleanTitle = task.title.replace(/\s+/g, ' ').trim()
+
+    if (leadW + tailW + 4 <= innerWidth) {
+      const titleBudget = innerWidth - leadW - tailW
+      const clippedTitle = clipToWidth(cleanTitle, titleBudget)
+      const titleColor = task.status === 'done'
+        ? p.fgSubtle
+        : task.status === 'active' || task.isGroup
+          ? p.fgDefault
+          : p.fgMuted
+      const titleStyled = task.status === 'active' || task.isGroup
+        ? `${BOLD}${ansiFg(titleColor)}${clippedTitle}${RESET}`
+        : `${ansiFg(titleColor)}${clippedTitle}${RESET}`
+      const prioStyled = task.priority !== undefined
+        ? `${ansiFg(task.priority === 'P0' ? p.danger : p.attention)}${prioPlain}${RESET}`
+        : ''
+      out.push(wrapBarLine(
+        `${ansiFg(p.fgSubtle)}${branch}${RESET}`
+        + `${ansiFg(glyphColor)}${glyph}${RESET} `
+        + (idPlain !== '' ? `${ansiFg(p.fgSubtle)}${idPlain}${RESET}` : '')
+        + titleStyled
+        + prioStyled
+        + `${ansiFg(glyphColor)}${tagPlain}${RESET}`,
+        barColor,
+      ))
+    } else {
+      const clippedRow = clipToWidth(`${leadPlain}${cleanTitle}${tailPlain}`, innerWidth)
+      out.push(wrapBarLine(`${ansiFg(p.fgDefault)}${clippedRow}${RESET}`, barColor))
+    }
+
+    if (
+      !task.isGroup
+      && (task.status === 'active' || task.status === 'paused' || task.status === 'blocked')
+      && task.note !== undefined
+      && task.note !== ''
+    ) {
+      const noteText = clipToWidth(`${notePad}└ ${task.note.replace(/\s+/g, ' ').trim()}`, innerWidth)
+      out.push(wrapBarLine(`${ansiFg(p.fgSubtle)}${noteText}${RESET}`, barColor))
+    }
+  }
+  return out
 }
 
 function buildHeaderLine(
@@ -236,8 +398,11 @@ export class OrchestratorPhaseCardComponent implements Component {
     ]
 
     const card = entry.card
+    const timeline = card.timeline ?? null
     const todos = card.todos
-    if (todos.length > 0) {
+    if (timeline !== null && timeline.tasks.length > 0) {
+      lines.push(...renderTimelineSectionLines(timeline, innerWidth, barColor, isExecutor, theme))
+    } else if (todos.length > 0) {
       const doneCount = todos.filter(item => item.status === 'completed').length
       const isReviewPhase = !isExecutor && (
         entry.reason === 'review' || entry.reason === 'progress' || entry.reason === 'tool-failures'

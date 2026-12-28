@@ -243,3 +243,114 @@ test('helpers: planTodosOf, summarizeToolCall, stripMarkdownLine, dockTaskBadgeO
   const badge = dockTaskBadgeOf(fold.getState(), true)
   assert.deepEqual(badge, { kind: 'plan', state: 'live', phase: 'planning' })
 })
+
+test('OrchestratorStateFold: plugin:timeline/* folding, turn isolation, priority, remove, closedCard & skip synthetic todo', () => {
+  nextSeq = 1
+  const fold = new OrchestratorStateFold()
+  fold.apply(roleEv({
+    role: 'planner',
+    reason: 'activate',
+    plan: null,
+    notes: null,
+    reviewRound: 0,
+    prev: null,
+    selection: { provider: 'zai', model: 'glm-5.4' },
+  }))
+
+  // 1. Create tree with group + done + active (with note) + paused + retired
+  const tlUp = fold.apply(ev('plugin:timeline/tree', {
+    tree: {
+      id: 'tree-1',
+      title: 'Timeline 迁移计划',
+      tasks: [
+        { id: 'g1', parent: null, title: '核心模块', status: 'active', done: [0, 1], timeShare: 1, priority: 'P1' },
+        { id: 't1', parent: 'g1', title: '状态折叠', status: 'done', done: [1, 1], timeShare: 1 },
+        { id: 't2', parent: 'g1', title: '卡片渲染', status: 'active', done: [1, 2], timeShare: 1, note: '正在接线 ANSI 进度条' },
+        { id: 't3', parent: 'g1', title: '等待审核', status: 'paused', done: [0, 1], timeShare: 1 },
+        { id: 't4', parent: 'g1', title: '已废弃项', status: 'retired', done: [0, 1], timeShare: 1 },
+      ],
+    },
+  }))
+  assert.equal(tlUp.changed, true)
+  assert.equal(fold.getState().timelinePlanTreeId, 'tree-1')
+  assert.equal(fold.getState().timelineActiveTreeId, 'tree-1')
+  const snap = fold.getState().timeline
+  assert.ok(snap)
+  assert.equal(snap.title, 'Timeline 迁移计划')
+  assert.equal(snap.done, 1)
+  assert.equal(snap.active, 1)
+  assert.equal(snap.paused, 1)
+  assert.equal(snap.blocked, 0)
+  assert.equal(snap.total, 3) // retired excluded
+  assert.equal(snap.progress, 0.5) // (1 + 0.5 + 0) / 3
+  assert.equal(snap.tasks[1].priority, 'P1') // inherited from group g1
+  assert.equal(snap.tasks[2].note, '正在接线 ANSI 进度条')
+  assert.deepEqual(dockTaskBadgeOf(fold.getState(), true), {
+    kind: 'timeline',
+    state: 'live',
+    progress: 0.5,
+    done: 1,
+    total: 3,
+    paused: 1,
+    blocked: 0,
+  })
+
+  // 2. Priority override
+  fold.apply(ev('plugin:timeline/priority', { treeId: 'tree-1', taskId: 't2', priority: 'P0' }))
+  assert.equal(fold.getState().timeline?.tasks.find(t => t.id === 't2')?.priority, 'P0')
+
+  // 3. Handoff carries Timeline snapshot into Executor card and skips synthetic todo activation
+  const handoff = fold.apply(roleEv({
+    role: 'executor',
+    reason: 'handoff',
+    plan: '# Plan\n## Steps\n1. First todo\n2. Second todo',
+    notes: null,
+    reviewRound: 0,
+    prev: 'planner',
+    selection: { provider: 'zai', model: 'glm-5.3' },
+  }))
+  assert.equal(handoff.openedCard?.card.timeline?.treeId, 'tree-1')
+  fold.apply(ev('step/start', { turn: 1, step: 1 }))
+  assert.equal(fold.getState().sessionTodos[0]?.status, 'pending')
+
+  // 4. Prepared import + import-ready + select
+  fold.apply(ev('plugin:timeline/import', {
+    prepared: true,
+    callId: 'imp-1',
+    tree: { id: 'tree-2', title: 'Imported', tasks: [{ id: 'a1', parent: null, title: 'Only task', status: 'done', done: [1, 1], timeShare: 1 }] },
+  }))
+  assert.equal(fold.getState().timelineActiveTreeId, 'tree-1')
+  fold.apply(ev('plugin:timeline/import-ready', { callId: 'imp-1' }))
+  assert.equal(fold.getState().timelineActiveTreeId, 'tree-2')
+  assert.equal(fold.getState().timelinePlanTreeId, 'tree-2')
+  assert.equal(fold.getState().timeline?.progress, 1)
+
+  fold.apply(ev('plugin:timeline/select', { treeId: 'tree-1' }))
+  assert.equal(fold.getState().timelinePlanTreeId, 'tree-1')
+
+  // 5. Remove clears plan binding when removed
+  fold.apply(ev('plugin:timeline/remove', { treeId: 'tree-1' }))
+  assert.equal(fold.getState().timelinePlanTreeId, null)
+  assert.equal(fold.getState().timeline, null)
+  assert.equal(fold.getState().timelineActiveTreeId, 'tree-2')
+
+  // 6. New user turn isolates timelinePlanTreeId while keeping session trees
+  fold.apply(ev('plugin:timeline/select', { treeId: 'tree-2' }))
+  assert.equal(fold.getState().timelinePlanTreeId, 'tree-2')
+  fold.apply(roleEv({
+    role: 'planner',
+    reason: 'user',
+    plan: null,
+    notes: null,
+    reviewRound: 0,
+    prev: 'executor',
+    selection: { provider: 'zai', model: 'glm-5.4' },
+  }))
+  assert.equal(fold.getState().timelinePlanTreeId, null)
+  assert.equal(fold.getState().timelineActiveTreeId, 'tree-2')
+
+  // 7. summarizeToolCall for timeline_* tools
+  assert.equal(summarizeToolCall('timeline_tree', '{"action":"create","title":"Release"}'), 'create: Release')
+  assert.equal(summarizeToolCall('timeline_tasks', '{"id":"t2","status":"done"}'), 't2 → done')
+  assert.equal(summarizeToolCall('timeline_reply', '{"summary":"All checks green"}'), 'All checks green')
+})
