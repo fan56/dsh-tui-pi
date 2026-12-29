@@ -1,5 +1,10 @@
 # Changelog
 
+## 3.8.1 (2026-12-29)
+
+### Fixed
+- Aligned `ORCHESTRATOR_LIMITS.executorStepCap` with `@aiwayds/dsh-orchestrator` (`min: 0`, `max: 500`, `fallback: 0` for unlimited steps) in `src/orchestrator-config.ts` so saving Orchestrator settings with `executorStepCap: 0` is no longer rejected.
+
 ## 3.8.0 (2026-12-28)
 
 ### Added

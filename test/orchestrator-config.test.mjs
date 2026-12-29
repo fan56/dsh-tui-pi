@@ -69,8 +69,11 @@ test('validateOrchestratorConfig enforces routes, self-route, distinctness, and 
   const identical = { ...ok, executor: { ...ok.planner } }
   assert.match(validateOrchestratorConfig(identical)[0], /same model/)
 
-  const badCap = { ...ok, executorStepCap: 2 }
-  assert.match(validateOrchestratorConfig(badCap)[0], /5.*500/)
+  const zeroCap = { ...ok, executorStepCap: 0 }
+  assert.deepEqual(validateOrchestratorConfig(zeroCap), [])
+  const badCap = { ...ok, executorStepCap: -1 }
+  assert.match(validateOrchestratorConfig(badCap)[0], /0.*500/)
+  assert.equal(normalizeOrchestratorConfig({}).executorStepCap, 0)
 })
 
 test('diffOrchestratorOps & workspaceOrchestratorOps produce minimal set/unset ops', () => {
